@@ -1,9 +1,18 @@
+import dns from 'node:dns';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import * as schema from './schema.ts';
 
+try {
+  dns.setDefaultResultOrder('ipv4first');
+} catch {
+  // Ignore on runtimes that do not support changing DNS order
+}
+
 declare global {
   var _postgresPool: Pool | undefined;
+  var _postgresUnavailable: boolean | undefined;
+  var _postgresWarned: boolean | undefined;
 }
 
 export const isDbConfigured = Boolean(
@@ -11,15 +20,74 @@ export const isDbConfigured = Boolean(
     (process.env['SQL_HOST']?.trim() && process.env['SQL_DB_NAME']?.trim()),
 );
 
+export function isDbAvailable(): boolean {
+  return isDbConfigured && !global._postgresUnavailable;
+}
+
+export function isDbConnectionError(err: unknown): boolean {
+  let cur: unknown = err;
+  for (let depth = 0; depth < 6 && cur; depth++) {
+    if (typeof cur === 'object') {
+      const e = cur as { code?: unknown; message?: unknown; cause?: unknown; errors?: unknown[] };
+      const code = typeof e.code === 'string' ? e.code : '';
+      const msg = typeof e.message === 'string' ? e.message : '';
+      if (
+        code === 'ECONNREFUSED' ||
+        code === 'ENOTFOUND' ||
+        code === 'ETIMEDOUT' ||
+        code === 'EHOSTUNREACH' ||
+        code === 'ENETUNREACH' ||
+        code === 'ECONNRESET' ||
+        code === 'EAI_AGAIN' ||
+        msg.includes('ECONNREFUSED') ||
+        msg.includes('ENETUNREACH') ||
+        msg.includes('EHOSTUNREACH') ||
+        msg.includes('ENOTFOUND') ||
+        msg.includes('ETIMEDOUT') ||
+        msg.includes('Connection terminated') ||
+        msg.includes('timeout expired')
+      ) {
+        return true;
+      }
+      if (Array.isArray(e.errors) && e.errors.some((sub) => isDbConnectionError(sub))) {
+        return true;
+      }
+      cur = e.cause;
+    } else {
+      break;
+    }
+  }
+  return false;
+}
+
+export function markDbUnavailable(err?: unknown): void {
+  global._postgresUnavailable = true;
+  if (!global._postgresWarned) {
+    global._postgresWarned = true;
+    const detail =
+      err instanceof Error ? err.message : typeof err === 'string' ? err : 'unreachable host';
+    console.warn(
+      `[AI Studio] PostgreSQL unreachable (${detail}) — falling back to in-memory catalog store. ` +
+        'For Supabase, use the IPv4 Session/Transaction Pooler URL (*.pooler.supabase.com) instead of the direct IPv6 db.*.supabase.co URL.',
+    );
+  }
+}
+
 export const createPool = () => {
   if (!global._postgresPool) {
     const connectionString = process.env['DATABASE_URL']?.trim();
+    const isSupabaseUrl =
+      Boolean(connectionString) &&
+      (connectionString!.includes('supabase.co') || connectionString!.includes('supabase.com')) &&
+      !connectionString!.includes('sslmode=disable');
+
     global._postgresPool = new Pool(
       connectionString
         ? {
             connectionString,
             max: 10,
-            connectionTimeoutMillis: 15000,
+            connectionTimeoutMillis: 4000,
+            ...(isSupabaseUrl ? { ssl: { rejectUnauthorized: false } } : {}),
           }
         : {
             host: process.env['SQL_HOST'],
@@ -27,12 +95,16 @@ export const createPool = () => {
             password: process.env['SQL_PASSWORD'],
             database: process.env['SQL_DB_NAME'],
             max: 10,
-            connectionTimeoutMillis: 15000,
+            connectionTimeoutMillis: 4000,
           },
     );
 
     global._postgresPool.on('error', (err) => {
-      console.error('Unexpected error on idle SQL pool client:', err);
+      if (isDbConnectionError(err)) {
+        markDbUnavailable(err);
+      } else {
+        console.error('Unexpected error on idle SQL pool client:', err);
+      }
     });
   }
   return global._postgresPool;

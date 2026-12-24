@@ -2,8 +2,11 @@
 // Verifies Firebase ID token before computing server-side cart total and creating order.
 
 async function verifyFirebaseIdToken(idToken) {
-  const apiKey = process.env.VITE_FIREBASE_API_KEY;
-  if (!apiKey || !idToken) return null;
+  const apiKey = (process.env.FIREBASE_API_KEY || process.env.VITE_FIREBASE_API_KEY || '').trim();
+  if (!apiKey) {
+    return { error: 'SERVER_MISSING_FIREBASE_API_KEY' };
+  }
+  if (!idToken) return null;
   const res = await fetch(
     `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
     {
@@ -23,9 +26,16 @@ export async function handler(event) {
     return { statusCode: 405, body: JSON.stringify({ error: 'Method not allowed' }) };
   }
 
-  const authHeader = event.headers.authorization || event.headers.Authorization || '';
-  const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
+  const authHeader = (event.headers.authorization || event.headers.Authorization || '').trim();
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  const idToken = match ? match[1].trim() : '';
   const user = await verifyFirebaseIdToken(idToken);
+  if (user && user.error === 'SERVER_MISSING_FIREBASE_API_KEY') {
+    return {
+      statusCode: 500,
+      body: JSON.stringify({ error: 'Server missing VITE_FIREBASE_API_KEY environment variable.' }),
+    };
+  }
   if (!user) {
     return { statusCode: 401, body: JSON.stringify({ error: 'Valid Firebase ID token required.' }) };
   }

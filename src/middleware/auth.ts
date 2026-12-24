@@ -11,13 +11,14 @@ export const requireAuth = async (
   res: Response,
   next: NextFunction,
 ): Promise<void> => {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+  const authHeader = (req.headers.authorization || '').trim();
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  if (!match) {
     res.status(401).json({ error: 'Please sign in to continue.' });
     return;
   }
 
-  const token = authHeader.slice('Bearer '.length).trim();
+  const token = match[1].trim();
   if (!token) {
     res.status(401).json({ error: 'Missing authentication token.' });
     return;

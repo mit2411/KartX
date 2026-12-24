@@ -21,6 +21,7 @@ import {
   createPendingOrder,
   deleteAddress,
   deleteReview,
+  ensureCatalogSeeded,
   getAdminAnalytics,
   getCallRecordingById,
   getCartForUser,
@@ -2000,6 +2001,8 @@ async function startServer() {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
+
+  await ensureCatalogSeeded().catch(() => {});
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Kartly server listening on http://0.0.0.0:${PORT}`);

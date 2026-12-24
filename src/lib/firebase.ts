@@ -55,11 +55,20 @@ export async function authFetch(input: string, init: RequestInit = {}): Promise<
   if (!user) {
     throw new Error('Please sign in to continue.');
   }
-  const token = await user.getIdToken();
-  const headers = new Headers(init.headers);
-  headers.set('Authorization', `Bearer ${token}`);
-  if (typeof init.body === 'string' && !headers.has('Content-Type')) {
-    headers.set('Content-Type', 'application/json');
+
+  const sendWithToken = async (forceRefresh: boolean) => {
+    const token = await user.getIdToken(forceRefresh);
+    const headers = new Headers(init.headers);
+    headers.set('Authorization', `Bearer ${token}`);
+    if (typeof init.body === 'string' && !headers.has('Content-Type')) {
+      headers.set('Content-Type', 'application/json');
+    }
+    return fetch(input, { ...init, headers });
+  };
+
+  const res = await sendWithToken(false);
+  if (res.status === 401 && auth.currentUser) {
+    return sendWithToken(true);
   }
-  return fetch(input, { ...init, headers });
+  return res;
 }
