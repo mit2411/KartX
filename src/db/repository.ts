@@ -67,34 +67,7 @@ export function generateTrackingId(): string {
   return `KRT-${part}`;
 }
 
-let runtimeSchemaPromise: Promise<void> | null = null;
-
-export async function ensureRuntimeSchema(): Promise<void> {
-  if (!runtimeSchemaPromise) {
-    runtimeSchemaPromise = (async () => {
-      try {
-        await db.execute(sql`
-          ALTER TABLE IF EXISTS call_recordings
-          ADD COLUMN IF NOT EXISTS transcript_keywords text DEFAULT ''
-        `);
-        await db.execute(sql`
-          CREATE TABLE IF NOT EXISTS app_settings (
-            key text PRIMARY KEY,
-            value text NOT NULL,
-            updated_at timestamp DEFAULT now() NOT NULL
-          )
-        `);
-      } catch (err) {
-        runtimeSchemaPromise = null;
-        console.error('Runtime schema check skipped:', err);
-      }
-    })();
-  }
-  return runtimeSchemaPromise;
-}
-
 export async function ensureCatalogSeeded(): Promise<void> {
-  await ensureRuntimeSchema();
   if (!seedPromise) {
     seedPromise = (async () => {
       try {
@@ -1443,7 +1416,6 @@ export async function listHelpTicketsForUser(userUid: string) {
 }
 
 export async function getStoredAdminPasswordHash(): Promise<{ salt: string; hashHex: string } | null> {
-  await ensureRuntimeSchema();
   const [row] = await db
     .select()
     .from(appSettings)
@@ -1456,7 +1428,6 @@ export async function getStoredAdminPasswordHash(): Promise<{ salt: string; hash
 }
 
 export async function setStoredAdminPasswordHash(salt: string, hashHex: string): Promise<void> {
-  await ensureRuntimeSchema();
   const value = `${salt}:${hashHex}`;
   await db
     .insert(appSettings)
@@ -1476,7 +1447,6 @@ export async function saveCallRecording(params: {
   transcriptKeywords?: string;
   recordingUrlOverride?: string | null;
 }) {
-  await ensureRuntimeSchema();
   const [created] = await db
     .insert(callRecordings)
     .values({
@@ -1521,7 +1491,6 @@ export async function completeSupportCall(params: {
   audioData?: string | null;
   recordingUrlOverride?: string | null;
 }) {
-  await ensureRuntimeSchema();
   const cleanIssue = params.detectedIssue.trim().slice(0, 120) || 'General Support';
   const cleanKeywords = params.transcriptKeywords.trim().slice(0, 300) || cleanIssue;
   const ticketBody = [
@@ -1606,7 +1575,6 @@ export async function completeSupportCall(params: {
 }
 
 export async function listCallRecordingsForUser(userUid: string) {
-  await ensureRuntimeSchema();
   return db
     .select({
       id: callRecordings.id,
@@ -1624,7 +1592,6 @@ export async function listCallRecordingsForUser(userUid: string) {
 }
 
 export async function getCallRecordingById(id: number) {
-  await ensureRuntimeSchema();
   const [row] = await db.select().from(callRecordings).where(eq(callRecordings.id, id)).limit(1);
   return row ?? null;
 }
