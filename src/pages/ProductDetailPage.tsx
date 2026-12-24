@@ -40,8 +40,12 @@ export function ProductDetailPage({ productId }: { productId: number }) {
     showToast,
   } = useApp();
 
-  const [product, setProduct] = useState<Product | null>(null);
-  const [loading, setLoading] = useState(true);
+  const cachedProduct = useMemo(
+    () => allProducts.find((p) => p.id === productId) ?? null,
+    [allProducts, productId],
+  );
+  const [product, setProduct] = useState<Product | null>(cachedProduct);
+  const [loading, setLoading] = useState(!cachedProduct);
   const [quantity, setQuantity] = useState(1);
   const [openAccordion, setOpenAccordion] = useState<'description' | 'specs' | 'reviews' | null>('description');
 
@@ -66,7 +70,13 @@ export function ProductDetailPage({ productId }: { productId: number }) {
   }, [firebaseUser]);
 
   useEffect(() => {
-    setLoading(true);
+    const instant = allProducts.find((p) => p.id === productId) ?? null;
+    if (instant) {
+      setProduct(instant);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setQuantity(1);
     setAlertSaved(false);
     setEditingReviewId(null);
@@ -78,12 +88,13 @@ export function ProductDetailPage({ productId }: { productId: number }) {
       fetch(`/api/products/${productId}/questions`).then((r) => r.json()),
     ])
       .then(([pData, rData, qData]) => {
-        setProduct(pData.product ?? null);
+        if (pData?.product) setProduct(pData.product);
         setReviews(rData.reviews ?? []);
         setQuestions(qData.questions ?? []);
       })
+      .catch(() => {})
       .finally(() => setLoading(false));
-  }, [productId, recordViewed]);
+  }, [productId, allProducts, recordViewed]);
 
   // Real-time SSE live reviews sync (INSERT / UPDATE / DELETE) without page refresh
   useEffect(() => {

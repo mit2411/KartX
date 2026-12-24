@@ -5,7 +5,6 @@ import { ChatWidget } from './components/ChatWidget.tsx';
 import { Footer } from './components/Footer.tsx';
 import { Header } from './components/Header.tsx';
 import { PageTransition } from './components/MotionPrimitives.tsx';
-import { ProductsLockedView } from './components/ProductsLockedView.tsx';
 import { AppProvider, useApp } from './lib/context.tsx';
 import { logOut } from './lib/firebase.ts';
 import { OfflineIndicator } from './lib/pwa.tsx';
@@ -42,8 +41,6 @@ function KartxRouter() {
     navigate,
     cartCount,
     firebaseUser,
-    authReady,
-    guestMode,
     exitGuestMode,
     profile,
     categories,
@@ -57,30 +54,23 @@ function KartxRouter() {
   } = useApp();
   const [lastOrder, setLastOrder] = useState<Order | null>(null);
 
-  if (!authReady) {
-    return (
-      <div className="relative min-h-screen flex items-center justify-center">
-        <AmbientBackground />
-        <div className="relative z-10 w-10 h-10 rounded-full border-4 border-[#1E3A8A]/20 border-t-[#F97316] animate-spin" />
-      </div>
-    );
-  }
-
-  // First-visit dedicated Login/Signup landing page (with Continue as Guest option)
-  if (!firebaseUser && !guestMode && path === '/') {
-    return (
-      <div className="relative min-h-screen">
-        <AmbientBackground />
-        <div className="relative z-10">
-          <LoginPage isLanding />
-        </div>
-        <OfflineIndicator />
-      </div>
-    );
-  }
-
   const renderPage = () => {
-    // Public guest-safe routes (always accessible without login)
+    // Public routes — always visible instantly before and after login
+    if (path === '/') return <HomePage />;
+    if (path === '/shop') return <CatalogPage mode="shop" />;
+    if (path === '/search') return <CatalogPage mode="search" />;
+    if (path === '/compare') return <ComparePage />;
+
+    const categoryMatch = path.match(/^\/category\/([^/]+)$/);
+    if (categoryMatch) {
+      return <CatalogPage mode="category" categorySlug={categoryMatch[1]} />;
+    }
+
+    const productMatch = path.match(/^\/product\/(\d+)$/);
+    if (productMatch) {
+      return <ProductDetailPage productId={Number(productMatch[1])} />;
+    }
+
     if (path === '/login') return <LoginPage />;
     if (path === '/forgot-password') return <ForgotPasswordPage />;
     if (path === '/about') return <AboutPage />;
@@ -94,30 +84,6 @@ function KartxRouter() {
     if (path === '/refund-policy') return <PolicyPage slug="refund-policy" />;
     if (path === '/cookie-policy') return <PolicyPage slug="cookie-policy" />;
     if (path === '/admin') return <AdminPage />;
-
-    // Strictly hide all products, prices, and categories before login
-    if (path === '/') return firebaseUser ? <HomePage /> : <ProductsLockedView />;
-    if (path === '/shop') return firebaseUser ? <CatalogPage mode="shop" /> : <ProductsLockedView />;
-    if (path === '/search') return firebaseUser ? <CatalogPage mode="search" /> : <ProductsLockedView />;
-    if (path === '/compare') return firebaseUser ? <ComparePage /> : <ProductsLockedView />;
-
-    const categoryMatch = path.match(/^\/category\/([^/]+)$/);
-    if (categoryMatch) {
-      return firebaseUser ? (
-        <CatalogPage mode="category" categorySlug={categoryMatch[1]} />
-      ) : (
-        <ProductsLockedView />
-      );
-    }
-
-    const productMatch = path.match(/^\/product\/(\d+)$/);
-    if (productMatch) {
-      return firebaseUser ? (
-        <ProductDetailPage productId={Number(productMatch[1])} />
-      ) : (
-        <ProductsLockedView />
-      );
-    }
 
     if (path === '/cart') return <CartPage />;
     if (path === '/checkout') {
@@ -151,7 +117,7 @@ function KartxRouter() {
     if (path === '/addresses') return <AddressesPage />;
     if (path === '/notifications') return <NotificationsPage />;
     if (path === '/reviews') return <ReviewsHubPage />;
-    if (path === '/coupons') return firebaseUser ? <CouponsPage /> : <ProductsLockedView />;
+    if (path === '/coupons') return <CouponsPage />;
     if (path === '/help-center') return <HelpCenterPage />;
 
     return <NotFoundPage />;
@@ -166,16 +132,16 @@ function KartxRouter() {
           cartCount={cartCount}
           isSignedIn={Boolean(firebaseUser)}
           userName={profile?.displayName ?? firebaseUser?.displayName ?? firebaseUser?.email}
-          categories={firebaseUser ? categories : []}
-          products={firebaseUser ? allProducts : []}
+          categories={categories}
+          products={allProducts}
           currency={currency}
           darkMode={darkMode}
           onToggleDarkMode={toggleDarkMode}
           onSignOut={async () => {
             await logOut();
             exitGuestMode();
-            showToast('Signed out. Login again to explore products.', 'info');
-            navigate('/login');
+            showToast('Signed out. You can still browse all products.', 'info');
+            navigate('/');
           }}
           onNavigate={navigate}
           onToast={showToast}

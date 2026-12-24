@@ -11,6 +11,7 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
 import { auth, authFetch } from './firebase.ts';
 import { supabase } from './supabase.ts';
+import { SAMPLE_CATEGORIES, SAMPLE_PRODUCTS } from '../db/seed-data.ts';
 import type {
   AppNotification,
   CartItem,
@@ -88,6 +89,31 @@ function readJsonArray(key: string): number[] {
   }
 }
 
+const INITIAL_CATEGORIES: Category[] = SAMPLE_CATEGORIES.map((c, idx) => ({
+  id: idx + 1,
+  name: c.name,
+  slug: c.slug,
+  imageUrl: c.imageUrl,
+  description: c.description,
+}));
+
+const INITIAL_PRODUCTS: Product[] = SAMPLE_PRODUCTS.map((p, idx) => ({
+  id: idx + 1,
+  slug: p.slug,
+  name: p.name,
+  description: p.description,
+  price: p.price,
+  originalPrice: p.originalPrice ?? null,
+  imageUrl: p.imageUrl,
+  stock: p.stock,
+  category: p.category,
+  specs: p.specs,
+  rating: p.rating,
+  reviewCount: p.reviewCount,
+  isFeatured: p.isFeatured,
+  createdAt: '2026-12-01T00:00:00.000Z',
+}));
+
 export function AppProvider({ children }: { children: ReactNode }) {
   const [locationStr, setLocationStr] = useState(
     () => window.location.pathname + window.location.search,
@@ -100,9 +126,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [authReady, setAuthReady] = useState(false);
   const [profile, setProfile] = useState<UserProfile | null>(null);
 
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [allProducts, setAllProducts] = useState<Product[]>([]);
-  const [productsLoading, setProductsLoading] = useState(true);
+  const [categories, setCategories] = useState<Category[]>(INITIAL_CATEGORIES);
+  const [allProducts, setAllProducts] = useState<Product[]>(INITIAL_PRODUCTS);
+  const [productsLoading, setProductsLoading] = useState(false);
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
   const [cartTotal, setCartTotal] = useState(0);
   const [cartCount, setCartCount] = useState(0);
@@ -194,13 +220,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refreshProducts = useCallback(async () => {
-    if (!auth.currentUser) {
-      setAllProducts([]);
-      setCategories([]);
-      setProductsLoading(false);
-      return;
-    }
-    setProductsLoading(true);
     try {
       // Load directly from Supabase when configured (Netlify + Supabase deployment)
       if (supabase) {
@@ -251,18 +270,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
       ]);
       if (pRes.ok) {
         const pData = await pRes.json();
-        setAllProducts(pData.products ?? []);
+        if (Array.isArray(pData.products) && pData.products.length > 0) {
+          setAllProducts(pData.products);
+        }
       }
       if (cRes.ok) {
         const cData = await cRes.json();
-        setCategories(cData.categories ?? []);
+        if (Array.isArray(cData.categories) && cData.categories.length > 0) {
+          setCategories(cData.categories);
+        }
       }
     } catch {
-      // Keep previous state
+      // Keep instant catalog visible on network errors
     } finally {
       setProductsLoading(false);
     }
   }, []);
+
+  // Sync live catalog silently on initial load (never blocks or clears UI)
+  useEffect(() => {
+    void refreshProducts();
+  }, [refreshProducts]);
 
   useEffect(() => {
     fetch('/api/config/payments')
@@ -355,9 +383,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       if (!user) {
         setProfile(null);
-        setAllProducts([]);
-        setCategories([]);
-        setProductsLoading(false);
         setCartItems([]);
         setCartTotal(0);
         setCartCount(0);
@@ -448,7 +473,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (!auth.currentUser) {
-        showToast('Please sign in to add items to your bag.', 'info');
+        showToast('Please sign in to add items and place your order.', 'info');
         navigate('/login');
         return;
       }

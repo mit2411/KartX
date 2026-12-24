@@ -294,24 +294,24 @@ export function Footer({
             </div>
           </div>
 
-          {/* Subtle low-opacity private portal & separate Database icon at bottom-right */}
-          <div className="pt-3 mt-3 flex items-center justify-end gap-2">
-            <button
-              type="button"
-              onClick={openDeveloperPrompt}
-              aria-label="Open private portal"
-              className="p-1.5 rounded-md opacity-25 hover:opacity-80 text-[#6B7280] dark:text-[#94A3B8] hover:text-[#1E3A8A] dark:hover:text-[#0EA5E9] transition-opacity cursor-pointer"
-            >
-              <Menu className="w-4 h-4" />
-            </button>
+          {/* Database Portal button on the left side */}
+          <div className="pt-4 mt-4 border-t border-[#E5E7EB]/60 dark:border-[#334155]/60 flex items-center justify-start gap-2">
             <button
               type="button"
               onClick={openDeveloperPrompt}
               aria-label="Open Database Portal"
-              title="Database Portal"
-              className="p-1.5 rounded-md opacity-35 hover:opacity-90 text-[#6B7280] dark:text-[#94A3B8] hover:text-[#1E3A8A] dark:hover:text-[#0EA5E9] transition-opacity cursor-pointer"
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-[10px] border border-[#E5E7EB] dark:border-[#334155] text-xs font-semibold text-[#6B7280] dark:text-[#94A3B8] hover:text-[#1E3A8A] dark:hover:text-[#0EA5E9] hover:border-[#1E3A8A]/40 dark:hover:border-[#0EA5E9]/40 bg-white/70 dark:bg-slate-900/60 transition-all cursor-pointer"
             >
-              <Database className="w-4 h-4" />
+              <Database className="w-3.5 h-3.5" />
+              <span>Database</span>
+            </button>
+            <button
+              type="button"
+              onClick={openDeveloperPrompt}
+              aria-label="Open private portal"
+              className="p-1.5 rounded-md opacity-30 hover:opacity-80 text-[#6B7280] dark:text-[#94A3B8] hover:text-[#1E3A8A] dark:hover:text-[#0EA5E9] transition-opacity cursor-pointer"
+            >
+              <Menu className="w-4 h-4" />
             </button>
           </div>
         </div>
