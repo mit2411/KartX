@@ -206,6 +206,7 @@ export interface CallRecording {
   recordingUrl: string;
   duration: number;
   mimeType: string;
+  transcriptKeywords?: string | null;
   createdAt: string;
 }
 

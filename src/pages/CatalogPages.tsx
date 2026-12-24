@@ -66,32 +66,32 @@ const CATEGORY_META: Record<
     chips: ['All', 'Backpack', 'Sunglasses', 'Keyboard', 'Lamp'],
   },
   beauty: {
-    name: 'Beauty & Wellness',
-    description: 'Daily skincare sets and personal care essentials for modern routines.',
+    name: 'Beauty & Personal Care',
+    description: 'Daily skincare sets, serums, sunscreen, perfumes, and grooming kits.',
     image: '/src/assets/images/product_skincare_set_1798093165144.jpg',
     matchers: ['beauty', 'wellness'],
-    chips: ['All', 'Skincare', 'Wellness', 'Daily Care'],
+    chips: ['All', 'Skincare', 'Serum', 'Sunscreen', 'Perfume', 'Trimmer'],
   },
   sports: {
     name: 'Sports & Fitness',
-    description: 'Running footwear, hydration bottles, and active lifestyle gear.',
+    description: 'Yoga mats, dumbbells, gym bags, badminton racquets, and footballs.',
     image: '/src/assets/images/product_sneakers_1798093164206.jpg',
-    matchers: ['sports', 'fashion'],
-    chips: ['All', 'Running', 'Shoes', 'Bottle'],
+    matchers: ['sports'],
+    chips: ['All', 'Yoga', 'Dumbbells', 'Gym', 'Badminton', 'Football'],
   },
   toys: {
-    name: 'Toys & Desk Fun',
-    description: 'Mechanical keyboards, lighting accents, and fun desk companions.',
+    name: 'Toys & Games',
+    description: 'Building blocks, RC stunt cars, strategy board games, cubes, and chess.',
     image: '/src/assets/images/product_keyboard_1798092098248.jpg',
-    matchers: ['toys', 'desk gear', 'lighting'],
-    chips: ['All', 'Keyboard', 'Lamp', 'Gear'],
+    matchers: ['toys'],
+    chips: ['All', 'LEGO', 'RC', 'Board Game', 'Cube', 'Chess'],
   },
   grocery: {
-    name: 'Grocery & Kitchen',
-    description: 'Coffee brewing essentials, kitchenware, and daily home supplies.',
+    name: 'Grocery & Gourmet',
+    description: 'Roasted coffee, raw honey, almonds, olive oil, and green tea.',
     image: '/src/assets/images/product_coffee_maker_1798093163834.jpg',
-    matchers: ['grocery', 'home & kitchen', 'home'],
-    chips: ['All', 'Coffee', 'Bottle', 'Cooker'],
+    matchers: ['grocery'],
+    chips: ['All', 'Coffee', 'Honey', 'Almonds', 'Olive Oil', 'Tea'],
   },
 };
 
@@ -119,7 +119,7 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
     urlCat && urlCat.toLowerCase() !== 'all' ? [urlCat] : [],
   );
   const [subChip, setSubChip] = useState<string>('All');
-  const [maxPrice, setMaxPrice] = useState<number>(10000);
+  const [maxPrice, setMaxPrice] = useState<number>(15000);
   const [minRating, setMinRating] = useState<number>(0);
   const [inStockOnly, setInStockOnly] = useState(false);
   const [sortBy, setSortBy] = useState<string>('featured');
@@ -346,7 +346,7 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
             <input
               type="range"
               min={250}
-              max={10000}
+              max={15000}
               step={250}
               value={maxPrice}
               onChange={(e) => {
@@ -357,7 +357,7 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
             />
             <div className="flex justify-between text-[11px] text-[#6B7280] dark:text-[#94A3B8] font-mono tabular-nums">
               <span>{formatMoney(250, currency)}</span>
-              <span>{formatMoney(10000, currency)}</span>
+              <span>{formatMoney(15000, currency)}</span>
             </div>
           </div>
         )}
@@ -635,7 +635,7 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
             </div>
 
             {/* Active filter pills */}
-            {(selectedCats.length > 0 || minRating > 0 || inStockOnly || maxPrice < 10000) && (
+            {(selectedCats.length > 0 || minRating > 0 || inStockOnly || maxPrice < 15000) && (
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 {selectedCats.map((cat) => (
                   <button
@@ -668,10 +668,10 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
                     <X className="w-3 h-3" />
                   </button>
                 )}
-                {maxPrice < 10000 && (
+                {maxPrice < 15000 && (
                   <button
                     type="button"
-                    onClick={() => setMaxPrice(10000)}
+                    onClick={() => setMaxPrice(15000)}
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white dark:bg-slate-900 border border-gray-300 dark:border-slate-700 cursor-pointer"
                   >
                     <span>Max {formatMoney(maxPrice, currency)}</span>

@@ -65,6 +65,7 @@ interface AppContextValue {
   setAppliedCoupon: (c: { code: string; discountAmount: number } | null) => void;
   guestMode: boolean;
   continueAsGuest: () => void;
+  exitGuestMode: () => void;
   adminToken: string | null;
   setAdminToken: (token: string | null) => void;
 }
@@ -136,10 +137,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setGuestMode(true);
     localStorage.setItem('kartx-guest', 'true');
     if (window.location.pathname === '/login') {
-      window.history.pushState({}, '', '/');
+      window.history.pushState({}, '', '/about');
+      setLocationStr('/about');
     }
-    setLocationStr('/');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const exitGuestMode = useCallback(() => {
+    setGuestMode(false);
+    localStorage.removeItem('kartx-guest');
   }, []);
 
   const [toast, setToast] = useState<{ msg: string; tone: 'info' | 'success' | 'error' } | null>(
@@ -188,6 +194,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refreshProducts = useCallback(async () => {
+    if (!auth.currentUser) {
+      setAllProducts([]);
+      setCategories([]);
+      setProductsLoading(false);
+      return;
+    }
     setProductsLoading(true);
     try {
       // Load directly from Supabase when configured (Netlify + Supabase deployment)
@@ -204,7 +216,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
               name: String(row['name'] ?? ''),
               description: String(row['description'] ?? ''),
               price: Number(row['price'] ?? 0),
-              originalPrice: row['original_price'] != null ? Number(row['original_price']) : null,
+              originalPrice:
+                row['mrp'] != null
+                  ? Number(row['mrp'])
+                  : row['original_price'] != null
+                    ? Number(row['original_price'])
+                    : null,
               imageUrl: String(row['image_url'] ?? ''),
               stock: Number(row['stock'] ?? 0),
               category: String(row['category'] ?? 'Electronics'),
@@ -248,7 +265,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    refreshProducts();
     fetch('/api/config/payments')
       .then((r) => r.json())
       .then((d) => {
@@ -256,7 +272,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (typeof d.giftWrapFee === 'number') setGiftWrapFee(d.giftWrapFee);
       })
       .catch(() => {});
-  }, [refreshProducts]);
+  }, []);
 
   const refreshProfile = useCallback(async () => {
     if (!auth.currentUser) return;
@@ -339,6 +355,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       if (!user) {
         setProfile(null);
+        setAllProducts([]);
+        setCategories([]);
+        setProductsLoading(false);
         setCartItems([]);
         setCartTotal(0);
         setCartCount(0);
@@ -366,7 +385,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
         // Non-blocking
       }
 
-      await Promise.all([refreshCart(), refreshWishlist(), refreshNotifications()]);
+      await Promise.all([
+        refreshProducts(),
+        refreshCart(),
+        refreshWishlist(),
+        refreshNotifications(),
+      ]);
 
       // Subscribe to real-time notifications stream using Bearer token
       abortCtrl = new AbortController();
@@ -415,7 +439,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       unsubscribe();
       abortCtrl?.abort();
     };
-  }, [refreshCart, refreshWishlist, refreshNotifications, showToast]);
+  }, [refreshProducts, refreshCart, refreshWishlist, refreshNotifications, showToast]);
 
   const addToCart = useCallback(
     async (product: Product, qty = 1) => {
@@ -588,6 +612,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setAppliedCoupon,
         guestMode,
         continueAsGuest,
+        exitGuestMode,
         adminToken,
         setAdminToken,
       }}

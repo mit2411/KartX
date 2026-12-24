@@ -168,6 +168,10 @@ const FEATURED_HOME_CATEGORIES: { label: string; slug: string; matchers: string[
   { label: 'Home & Kitchen', slug: 'home', matchers: ['home', 'home & kitchen', 'wellness'] },
   { label: 'Books', slug: 'books', matchers: ['books'] },
   { label: 'Accessories', slug: 'accessories', matchers: ['accessories', 'desk gear', 'lighting', 'carry'] },
+  { label: 'Beauty & Personal Care', slug: 'beauty', matchers: ['beauty', 'wellness'] },
+  { label: 'Sports & Fitness', slug: 'sports', matchers: ['sports'] },
+  { label: 'Toys & Games', slug: 'toys', matchers: ['toys'] },
+  { label: 'Grocery & Gourmet', slug: 'grocery', matchers: ['grocery'] },
 ];
 
 const TESTIMONIALS = [

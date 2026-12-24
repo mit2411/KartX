@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowRight, Lock, Mail, Menu, Moon, Sun, X } from 'lucide-react';
+import { ArrowRight, Database, Lock, Mail, Menu, Moon, Sun, X } from 'lucide-react';
 import { useApp } from '../lib/context.tsx';
 import { PWAInstallButton } from '../lib/pwa.tsx';
 import type { CurrencyCode } from '../types.ts';
@@ -26,9 +26,19 @@ export function Footer({
   const [modalOpen, setModalOpen] = useState(false);
   const [mode, setMode] = useState<'unlock' | 'claim'>('unlock');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [lockSeconds, setLockSeconds] = useState(0);
   const [newsletterEmail, setNewsletterEmail] = useState('');
+
+  useEffect(() => {
+    if (lockSeconds <= 0) return;
+    const t = window.setInterval(() => {
+      setLockSeconds((s) => (s > 1 ? s - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [lockSeconds]);
 
   const handleNewsletter = (e: FormEvent) => {
     e.preventDefault();
@@ -44,10 +54,11 @@ export function Footer({
     }
     setError(null);
     setPassword('');
+    setConfirmPassword('');
     try {
       const res = await fetch('/api/admin/status');
       const data = await res.json();
-      setMode(data.envConfigured || data.claimed ? 'unlock' : 'claim');
+      setMode(data.envConfigured || data.claimed || data.hasCustomPassword ? 'unlock' : 'claim');
     } catch {
       setMode('unlock');
     }
@@ -56,7 +67,14 @@ export function Footer({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (lockSeconds > 0) return;
     setError(null);
+    if (mode === 'claim' && password !== confirmPassword) {
+      const msg = 'Passwords do not match.';
+      setError(msg);
+      showToast(msg, 'error');
+      return;
+    }
     setBusy(true);
     try {
       const endpoint = mode === 'claim' ? '/api/admin/claim' : '/api/admin/unlock';
@@ -67,21 +85,35 @@ export function Footer({
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error ?? 'Access denied.');
+        if (data.needsSetup) {
+          setMode('claim');
+          setError('No password set yet. Choose your custom database password below.');
+          return;
+        }
+        const msg = data.error ?? 'Access denied.';
+        setError(msg);
+        showToast(msg, 'error');
+        if (res.status === 429 && typeof data.retryAfterSec === 'number') {
+          setLockSeconds(data.retryAfterSec);
+        }
         return;
       }
       setAdminToken(data.adminToken);
+      setLockSeconds(0);
       setModalOpen(false);
       setPassword('');
+      setConfirmPassword('');
       showToast(
         mode === 'claim'
-          ? 'Developer passcode set and admin console unlocked.'
-          : 'Developer access granted.',
+          ? 'Custom database password saved and portal unlocked!'
+          : 'Private database portal unlocked.',
         'success',
       );
       onNavigate('/admin');
     } catch {
-      setError('Unable to reach server.');
+      const msg = 'Unable to reach server.';
+      setError(msg);
+      showToast(msg, 'error');
     } finally {
       setBusy(false);
     }
@@ -262,17 +294,24 @@ export function Footer({
             </div>
           </div>
 
-          {/* Subtle Developer Access trigger */}
-          <div className="pt-4 mt-4 border-t border-[#E5E7EB]/60 dark:border-[#334155]/60 flex items-center justify-between text-[11px] text-[#6B7280]/55 dark:text-[#94A3B8]/50">
-            <span>Developer Access</span>
+          {/* Subtle low-opacity private portal & separate Database icon at bottom-right */}
+          <div className="pt-3 mt-3 flex items-center justify-end gap-2">
             <button
               type="button"
               onClick={openDeveloperPrompt}
-              aria-label="Open Developer Access Admin Console"
-              title="Developer Access"
-              className="p-1.5 rounded-md opacity-50 hover:opacity-100 text-[#6B7280] hover:text-[#1E3A8A] dark:hover:text-[#0EA5E9] hover:bg-slate-100 dark:hover:bg-slate-800 transition-all cursor-pointer"
+              aria-label="Open private portal"
+              className="p-1.5 rounded-md opacity-25 hover:opacity-80 text-[#6B7280] dark:text-[#94A3B8] hover:text-[#1E3A8A] dark:hover:text-[#0EA5E9] transition-opacity cursor-pointer"
             >
               <Menu className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={openDeveloperPrompt}
+              aria-label="Open Database Portal"
+              title="Database Portal"
+              className="p-1.5 rounded-md opacity-35 hover:opacity-90 text-[#6B7280] dark:text-[#94A3B8] hover:text-[#1E3A8A] dark:hover:text-[#0EA5E9] transition-opacity cursor-pointer"
+            >
+              <Database className="w-4 h-4" />
             </button>
           </div>
         </div>
@@ -299,10 +338,10 @@ export function Footer({
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
                   <div className="w-8 h-8 rounded-[10px] bg-gradient-to-br from-[#1E3A8A] to-indigo-600 text-white flex items-center justify-center">
-                    <Lock className="w-4 h-4" />
+                    {mode === 'claim' ? <Database className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
                   </div>
                   <h2 className="font-display text-base font-bold text-[#1F2937] dark:text-[#F1F5F9]">
-                    {mode === 'claim' ? 'Set Developer Passcode' : 'Developer Access'}
+                    {mode === 'claim' ? 'Set Your Database Password' : 'Database Portal Access'}
                   </h2>
                 </div>
                 <motion.button
@@ -317,8 +356,8 @@ export function Footer({
               </div>
               <p className="text-xs text-[#6B7280] dark:text-[#94A3B8] leading-relaxed">
                 {mode === 'claim'
-                  ? 'No ADMIN_PASSWORD env var is set yet. Create a one-time passcode (min 6 chars) to unlock /admin in this session.'
-                  : 'Enter the server-configured developer password to open the Kartx admin console.'}
+                  ? 'Set your own custom password (min 6 characters). It will be encrypted on the server and required every time you open your database.'
+                  : 'Enter your database password to view and manage all Kartx tables and records. You can change your password anytime inside the portal.'}
               </p>
               {error && (
                 <div className="px-3 py-2 rounded-[10px] bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-xs text-[#DC2626] dark:text-red-400 font-medium">
@@ -329,19 +368,44 @@ export function Footer({
                 <input
                   type="password"
                   required
+                  disabled={lockSeconds > 0 || busy}
                   minLength={mode === 'claim' ? 6 : 1}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder={mode === 'claim' ? 'Choose passcode (min 6 chars)' : 'Enter ADMIN_PASSWORD'}
-                  className="kartx-input w-full px-3.5 py-2.5 text-sm"
+                  placeholder={
+                    lockSeconds > 0
+                      ? `Locked for ${lockSeconds}s...`
+                      : mode === 'claim'
+                        ? 'Create password (min 6 chars)'
+                        : 'Enter database password'
+                  }
+                  className="kartx-input w-full px-3.5 py-2.5 text-sm disabled:opacity-60"
                   autoFocus
                 />
+                {mode === 'claim' && (
+                  <input
+                    type="password"
+                    required
+                    disabled={busy}
+                    minLength={6}
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Confirm password"
+                    className="kartx-input w-full px-3.5 py-2.5 text-sm disabled:opacity-60"
+                  />
+                )}
                 <button
                   type="submit"
-                  disabled={busy}
-                  className="kartx-btn-primary w-full py-2.5 text-sm font-semibold"
+                  disabled={busy || lockSeconds > 0}
+                  className="kartx-btn-primary w-full py-2.5 text-sm font-semibold disabled:opacity-60"
                 >
-                  {busy ? 'Verifying...' : mode === 'claim' ? 'Set Passcode & Open Admin' : 'Unlock Admin Console'}
+                  {lockSeconds > 0
+                    ? `Locked (${lockSeconds}s)`
+                    : busy
+                      ? 'Verifying...'
+                      : mode === 'claim'
+                        ? 'Save Password & Open Database'
+                        : 'Unlock Database Portal'}
                 </button>
               </form>
             </motion.div>

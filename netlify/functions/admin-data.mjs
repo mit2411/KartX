@@ -1,6 +1,25 @@
 // Netlify Function: Password-Protected Admin API (uses SUPABASE_SERVICE_ROLE_KEY server-side only)
 import crypto from 'node:crypto';
 
+const ALL_TABLES = [
+  'users',
+  'products',
+  'categories',
+  'orders',
+  'order_tracking',
+  'cart',
+  'wishlist',
+  'reviews',
+  'addresses',
+  'coupons',
+  'notifications',
+  'help_tickets',
+  'call_recordings',
+  'message_logs',
+  'tracking_sessions',
+  'admin_alerts',
+];
+
 function timingSafeMatch(input, secret) {
   if (!input || !secret) return false;
   const a = Buffer.from(String(input), 'utf8');
@@ -29,20 +48,9 @@ export async function handler(event) {
   };
 
   if (event.httpMethod === 'GET') {
-    const tables = [
-      'users',
-      'products',
-      'orders',
-      'order_tracking',
-      'cart',
-      'wishlist',
-      'reviews',
-      'coupons',
-      'notifications',
-    ];
     const results = await Promise.all(
-      tables.map(async (t) => {
-        const res = await fetch(`${supabaseUrl}/rest/v1/${t}?select=*&limit=200`, {
+      ALL_TABLES.map(async (t) => {
+        const res = await fetch(`${supabaseUrl}/rest/v1/${t}?select=*&limit=250`, {
           headers: sbHeaders,
         });
         return [t, res.ok ? await res.json() : []];
@@ -53,6 +61,10 @@ export async function handler(event) {
 
   if (event.httpMethod === 'POST') {
     const body = JSON.parse(event.body || '{}');
+
+    if (body.action === 'verify_password') {
+      return { statusCode: 200, body: JSON.stringify({ ok: true }) };
+    }
     if (body.action === 'insert_tracking') {
       const res = await fetch(`${supabaseUrl}/rest/v1/order_tracking`, {
         method: 'POST',
@@ -85,6 +97,50 @@ export async function handler(event) {
         body: JSON.stringify(body.product),
       });
       return { statusCode: res.ok ? 201 : 400, body: await res.text() };
+    }
+    if (body.action === 'update_product') {
+      const res = await fetch(
+        `${supabaseUrl}/rest/v1/products?id=eq.${encodeURIComponent(String(body.id))}`,
+        {
+          method: 'PATCH',
+          headers: { ...sbHeaders, Prefer: 'return=representation' },
+          body: JSON.stringify(body.patch),
+        },
+      );
+      return { statusCode: res.ok ? 200 : 400, body: await res.text() };
+    }
+    if (body.action === 'delete_product') {
+      const res = await fetch(
+        `${supabaseUrl}/rest/v1/products?id=eq.${encodeURIComponent(String(body.id))}`,
+        { method: 'DELETE', headers: sbHeaders },
+      );
+      return { statusCode: res.ok ? 200 : 400, body: JSON.stringify({ deleted: res.ok }) };
+    }
+    if (body.action === 'delete_review') {
+      const res = await fetch(
+        `${supabaseUrl}/rest/v1/reviews?id=eq.${encodeURIComponent(String(body.id))}`,
+        { method: 'DELETE', headers: sbHeaders },
+      );
+      return { statusCode: res.ok ? 200 : 400, body: JSON.stringify({ deleted: res.ok }) };
+    }
+    if (body.action === 'mark_alert_read') {
+      const res = await fetch(
+        `${supabaseUrl}/rest/v1/admin_alerts?id=eq.${encodeURIComponent(String(body.id))}`,
+        {
+          method: 'PATCH',
+          headers: sbHeaders,
+          body: JSON.stringify({ read: true }),
+        },
+      );
+      return { statusCode: res.ok ? 200 : 400, body: JSON.stringify({ ok: res.ok }) };
+    }
+    if (body.action === 'mark_all_alerts_read') {
+      const res = await fetch(`${supabaseUrl}/rest/v1/admin_alerts?read=eq.false`, {
+        method: 'PATCH',
+        headers: sbHeaders,
+        body: JSON.stringify({ read: true }),
+      });
+      return { statusCode: res.ok ? 200 : 400, body: JSON.stringify({ ok: res.ok }) };
     }
   }
 

@@ -15,6 +15,7 @@ import {
   appendTrackingEvent,
   askProductQuestion,
   cleanupOldNotifications,
+  completeSupportCall,
   createAddress,
   createHelpTicket,
   createPendingOrder,
@@ -26,6 +27,7 @@ import {
   getOrderForUserById,
   getProductById,
   getSitePageBySlug,
+  getStoredAdminPasswordHash,
   getTrackingByTrackingId,
   getUserByUid,
   getWishlistForUser,
@@ -52,6 +54,7 @@ import {
   saveContactMessage,
   savePushSubscription,
   setCartItemQuantity,
+  setStoredAdminPasswordHash,
   subscribeStockAlert,
   toggleWishlistItem,
   updateAddress,
@@ -284,10 +287,15 @@ const adminProductCreateSchema = z.object({
 const adminProductUpdateSchema = z.object({
   name: z.string().trim().min(2).max(140).optional(),
   price: z.number().int().min(1).max(1000000).optional(),
+  originalPrice: z.number().int().min(1).max(1000000).optional().nullable(),
+  imageUrl: z.string().trim().min(1).max(500).optional(),
   stock: z.number().int().min(0).max(100000).optional(),
   category: z.string().trim().min(2).max(60).optional(),
   description: z.string().trim().min(5).max(1500).optional(),
+  specs: z.string().trim().max(400).optional(),
 });
+
+const adminUnlockAttempts = new Map<string, { count: number; lockedUntil: number }>();
 
 const app = express();
 app.disable('x-powered-by');
@@ -963,6 +971,7 @@ app.post('/api/help/recordings', contactLimiter, requireAuth, async (req: AuthRe
     audioBase64: z.string().min(16).max(4_500_000),
     durationSeconds: z.number().finite().min(0).max(3600),
     ticketId: z.number().int().positive().optional().nullable(),
+    transcriptKeywords: z.string().trim().max(300).optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
@@ -982,10 +991,78 @@ app.post('/api/help/recordings', contactLimiter, requireAuth, async (req: AuthRe
       mimeType: parsed.data.mimeType.split(';')[0]!.toLowerCase(),
       audioData: cleanBase64,
       duration: Math.round(parsed.data.durationSeconds),
+      transcriptKeywords: parsed.data.transcriptKeywords ?? '',
     });
     res.status(201).json({ recording });
   } catch (error) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to save call recording.' });
+  }
+});
+
+// End-to-end auto support call completion: creates ticket + saves recording + admin alert + optional comms
+app.post('/api/help/calls/complete', contactLimiter, requireAuth, async (req: AuthRequest, res: Response) => {
+  const schema = z.object({
+    mimeType: z
+      .string()
+      .trim()
+      .refine((v) => /^audio\/(webm|ogg|mp4|mpeg|wav)(;.*)?$/i.test(v), 'Unsupported audio format.')
+      .optional()
+      .default('audio/webm'),
+    audioBase64: z.string().max(4_500_000).optional().nullable(),
+    recordingUrlOverride: z
+      .string()
+      .trim()
+      .max(600)
+      .refine((u) => {
+        try {
+          const parsedUrl = new URL(u);
+          return parsedUrl.protocol === 'https:';
+        } catch {
+          return false;
+        }
+      }, 'Recording URL must use HTTPS.')
+      .optional()
+      .nullable(),
+    durationSeconds: z.number().finite().min(0).max(3600),
+    detectedIssue: z.string().trim().min(1).max(120).default('General Support'),
+    transcriptKeywords: z.string().trim().max(300).default('General Support'),
+    summaryText: z.string().trim().min(2).max(500),
+    chatTranscript: z.string().trim().max(1800).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid support call payload.' });
+    return;
+  }
+  try {
+    let cleanBase64: string | null = null;
+    if (parsed.data.audioBase64 && parsed.data.audioBase64.length > 16) {
+      const stripped = parsed.data.audioBase64.replace(/^data:[^;]+;base64,/, '');
+      const buf = Buffer.from(stripped, 'base64');
+      if (buf.length > 3_200_000) {
+        res.status(400).json({ error: 'Recording must be under 3 MB.' });
+        return;
+      }
+      if (buf.length > 0) cleanBase64 = stripped;
+    }
+
+    const dbUser = await getUserByUid(req.user!.uid);
+    const result = await completeSupportCall({
+      userUid: req.user!.uid,
+      userName: dbUser?.displayName ?? req.user!.email ?? undefined,
+      userEmail: req.user!.email ?? dbUser?.email ?? undefined,
+      detectedIssue: parsed.data.detectedIssue,
+      transcriptKeywords: parsed.data.transcriptKeywords,
+      summaryText: parsed.data.summaryText,
+      chatTranscript: parsed.data.chatTranscript,
+      duration: Math.round(parsed.data.durationSeconds),
+      mimeType: parsed.data.mimeType.split(';')[0]!.toLowerCase(),
+      audioData: cleanBase64,
+      recordingUrlOverride: parsed.data.recordingUrlOverride ?? null,
+    });
+    res.status(201).json(result);
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to finalize support call.' });
   }
 });
 
@@ -1496,53 +1573,153 @@ app.post('/api/payments/status', paymentLimiter, requireAuth, async (req: AuthRe
   }
 });
 
-// Admin password status, one-time claim (only when env ADMIN_PASSWORD is unset), unlock, and lock
-app.get('/api/admin/status', (req: Request, res: Response) => {
-  res.json({
-    envConfigured: Boolean(getEnvAdminPassword()),
-    claimed: Boolean(claimedAdminHash),
-    unlocked: isValidAdminToken(req),
-  });
+// Admin password status, one-time claim (only when no env or stored password exists), unlock, change, and lock
+app.get('/api/admin/status', async (req: Request, res: Response) => {
+  try {
+    const stored = await getStoredAdminPasswordHash();
+    const envConfigured = Boolean(getEnvAdminPassword());
+    res.json({
+      envConfigured,
+      hasCustomPassword: Boolean(stored || claimedAdminHash),
+      claimed: Boolean(stored || claimedAdminHash),
+      unlocked: isValidAdminToken(req),
+    });
+  } catch {
+    res.json({
+      envConfigured: Boolean(getEnvAdminPassword()),
+      hasCustomPassword: Boolean(claimedAdminHash),
+      claimed: Boolean(claimedAdminHash),
+      unlocked: isValidAdminToken(req),
+    });
+  }
 });
 
-app.post('/api/admin/claim', authLimiter, (req: Request, res: Response) => {
-  if (getEnvAdminPassword() || claimedAdminHash) {
-    res.status(409).json({ error: 'Admin password is already configured.' });
-    return;
+app.post('/api/admin/claim', authLimiter, async (req: Request, res: Response) => {
+  try {
+    const stored = await getStoredAdminPasswordHash();
+    if (getEnvAdminPassword() || stored || claimedAdminHash) {
+      res.status(409).json({ error: 'Database password is already set.' });
+      return;
+    }
+    const parsed = z.object({ password: z.string().min(6, 'Password must be at least 6 characters.').max(128) }).safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Choose a password of at least 6 characters.' });
+      return;
+    }
+    const hashed = hashPasscode(parsed.data.password);
+    claimedAdminHash = hashed;
+    await setStoredAdminPasswordHash(hashed.salt, hashed.hashHex);
+    const adminToken = issueAdminToken();
+    res.status(201).json({ adminToken });
+  } catch {
+    res.status(500).json({ error: 'Unable to save database password.' });
   }
-  const parsed = z.object({ password: z.string().min(6).max(128) }).safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: 'Choose a password of at least 6 characters.' });
-    return;
-  }
-  claimedAdminHash = hashPasscode(parsed.data.password);
-  const adminToken = issueAdminToken();
-  res.status(201).json({ adminToken });
 });
 
-app.post('/api/admin/unlock', authLimiter, (req: Request, res: Response) => {
+app.post('/api/admin/unlock', authLimiter, async (req: Request, res: Response) => {
+  const clientKey = req.ip || 'global';
+  const now = Date.now();
+  const state = adminUnlockAttempts.get(clientKey) ?? { count: 0, lockedUntil: 0 };
+  if (state.lockedUntil > now) {
+    const retryAfterSec = Math.ceil((state.lockedUntil - now) / 1000);
+    res.status(429).json({
+      error: `Too many wrong attempts. Locked for ${retryAfterSec}s.`,
+      retryAfterSec,
+    });
+    return;
+  }
+
   const parsed = z.object({ password: z.string().min(1).max(128) }).safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Password is required.' });
     return;
   }
+
   const envPw = getEnvAdminPassword();
+  const stored = await getStoredAdminPasswordHash().catch(() => null);
+  const activeHash = stored ?? claimedAdminHash;
+
+  if (!envPw && !activeHash) {
+    res.status(409).json({ error: 'Database password has not been set yet.', needsSetup: true });
+    return;
+  }
+
   let ok = false;
-  if (envPw) {
-    ok = timingSafeEqualsStr(parsed.data.password, envPw);
-  } else if (claimedAdminHash) {
-    const attempt = hashPasscode(parsed.data.password, claimedAdminHash.salt);
-    ok = timingSafeEqualsStr(attempt.hashHex, claimedAdminHash.hashHex);
-  } else {
-    res.status(409).json({ error: 'Admin password has not been set yet.' });
-    return;
+  if (envPw && timingSafeEqualsStr(parsed.data.password, envPw)) {
+    ok = true;
+  } else if (activeHash) {
+    const attempt = hashPasscode(parsed.data.password, activeHash.salt);
+    ok = timingSafeEqualsStr(attempt.hashHex, activeHash.hashHex);
   }
+
   if (!ok) {
-    res.status(401).json({ error: 'Incorrect developer passcode.' });
+    const nextCount = state.count + 1;
+    if (nextCount >= 3) {
+      adminUnlockAttempts.set(clientKey, { count: 0, lockedUntil: now + 60_000 });
+      res.status(429).json({
+        error: 'Incorrect password (3/3). Locked for 60 seconds.',
+        retryAfterSec: 60,
+        attemptsLeft: 0,
+      });
+      return;
+    }
+    adminUnlockAttempts.set(clientKey, { count: nextCount, lockedUntil: 0 });
+    res.status(401).json({
+      error: `Incorrect password. ${3 - nextCount} attempt(s) left before 60s lock.`,
+      attemptsLeft: 3 - nextCount,
+    });
     return;
   }
+  adminUnlockAttempts.delete(clientKey);
   const adminToken = issueAdminToken();
   res.json({ adminToken });
+});
+
+app.post('/api/admin/password', authLimiter, requireAdminAccess, async (req: AuthRequest, res: Response) => {
+  const parsed = z
+    .object({
+      currentPassword: z.string().max(128).optional(),
+      newPassword: z.string().min(6, 'New password must be at least 6 characters.').max(128),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid password.' });
+    return;
+  }
+  try {
+    const envPw = getEnvAdminPassword();
+    const stored = await getStoredAdminPasswordHash();
+    const activeHash = stored ?? claimedAdminHash;
+
+    if (activeHash || envPw) {
+      const cur = parsed.data.currentPassword ?? '';
+      let matches = false;
+      if (envPw && cur && timingSafeEqualsStr(cur, envPw)) matches = true;
+      if (!matches && activeHash && cur) {
+        const attempt = hashPasscode(cur, activeHash.salt);
+        matches = timingSafeEqualsStr(attempt.hashHex, activeHash.hashHex);
+      }
+      if (!matches && !isValidAdminToken(req)) {
+        res.status(401).json({ error: 'Current password is incorrect.' });
+        return;
+      }
+      if (!matches && cur.length > 0) {
+        res.status(401).json({ error: 'Current password is incorrect.' });
+        return;
+      }
+    }
+
+    const hashed = hashPasscode(parsed.data.newPassword);
+    claimedAdminHash = hashed;
+    await setStoredAdminPasswordHash(hashed.salt, hashed.hashHex);
+    res.json({
+      ok: true,
+      envOverrideActive: Boolean(envPw),
+      message: 'Database password updated and encrypted.',
+    });
+  } catch {
+    res.status(500).json({ error: 'Unable to update database password.' });
+  }
 });
 
 app.post('/api/admin/lock', (req: Request, res: Response) => {

@@ -128,16 +128,29 @@ export function Header({
 
   const firstName = userName ? userName.trim().split(' ')[0] : 'Account';
 
-  const quickNavCategories = [
-    { label: 'All Products', path: '/shop', icon: LayoutGrid },
-    { label: 'Electronics', path: '/category/electronics', icon: Smartphone },
-    { label: 'Fashion', path: '/category/fashion', icon: Shirt },
-    { label: 'Home', path: '/category/home', icon: Home },
-    { label: 'Books', path: '/category/books', icon: BookOpen },
-    { label: 'Accessories', path: '/category/accessories', icon: Glasses },
-    { label: 'Offers', path: '/coupons', icon: Tag },
-    { label: 'Help Center', path: '/help-center', icon: Headphones },
-  ];
+  const quickNavCategories = isSignedIn
+    ? [
+        { label: 'All Products', path: '/shop', icon: LayoutGrid },
+        { label: 'Electronics', path: '/category/electronics', icon: Smartphone },
+        { label: 'Fashion', path: '/category/fashion', icon: Shirt },
+        { label: 'Home', path: '/category/home', icon: Home },
+        { label: 'Books', path: '/category/books', icon: BookOpen },
+        { label: 'Accessories', path: '/category/accessories', icon: Glasses },
+        { label: 'Beauty', path: '/category/beauty', icon: Tag },
+        { label: 'Sports', path: '/category/sports', icon: Package },
+        { label: 'Toys', path: '/category/toys', icon: ShoppingBag },
+        { label: 'Grocery', path: '/category/grocery', icon: ShoppingCart },
+        { label: 'Offers', path: '/coupons', icon: Tag },
+        { label: 'Help Center', path: '/help-center', icon: Headphones },
+      ]
+    : [
+        { label: 'About', path: '/about', icon: Home },
+        { label: 'FAQ', path: '/faq', icon: LayoutGrid },
+        { label: 'Contact', path: '/contact', icon: Headphones },
+        { label: 'Privacy Policy', path: '/privacy-policy', icon: Package },
+        { label: 'Terms', path: '/terms', icon: BookOpen },
+        { label: 'Shipping Policy', path: '/shipping-policy', icon: Tag },
+      ];
 
   const handleMobileNav = (target: string) => {
     setMobileMenuOpen(false);
@@ -181,7 +194,8 @@ export function Header({
               </span>
             </motion.button>
 
-            {/* Search bar with Category Dropdown & Instant Suggestions (desktop/tablet) */}
+            {/* Search bar with Category Dropdown & Instant Suggestions (only after login) */}
+            {isSignedIn && (
             <div ref={searchWrapRef} className="hidden sm:block relative flex-1 min-w-0 max-w-2xl">
               <form
                 onSubmit={handleSearch}
@@ -294,6 +308,7 @@ export function Header({
                 )}
               </AnimatePresence>
             </div>
+            )}
 
             {/* Right actions */}
             <div className="ml-auto flex items-center gap-1 sm:gap-2">
@@ -448,25 +463,27 @@ export function Header({
             </div>
           </div>
 
-          {/* Mobile Search Row */}
-          <form onSubmit={handleSearch} className="sm:hidden px-3 pb-2.5">
-            <div className="flex h-9 rounded-[10px] overflow-hidden bg-white dark:bg-[#1E293B] text-[#1F2937] dark:text-[#F1F5F9]">
-              <input
-                type="search"
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-                placeholder="Search Kartx..."
-                className="flex-1 min-w-0 px-3 text-sm bg-transparent focus:outline-none"
-              />
-              <button
-                type="submit"
-                aria-label="Search"
-                className="px-3.5 bg-gradient-to-r from-[#F97316] to-orange-600 text-white flex items-center justify-center cursor-pointer"
-              >
-                <Search className="w-4 h-4" />
-              </button>
-            </div>
-          </form>
+          {/* Mobile Search Row (only after login) */}
+          {isSignedIn && (
+            <form onSubmit={handleSearch} className="sm:hidden px-3 pb-2.5">
+              <div className="flex h-9 rounded-[10px] overflow-hidden bg-white dark:bg-[#1E293B] text-[#1F2937] dark:text-[#F1F5F9]">
+                <input
+                  type="search"
+                  value={searchText}
+                  onChange={(e) => setSearchText(e.target.value)}
+                  placeholder="Search Kartx..."
+                  className="flex-1 min-w-0 px-3 text-sm bg-transparent focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  aria-label="Search"
+                  className="px-3.5 bg-gradient-to-r from-[#F97316] to-orange-600 text-white flex items-center justify-center cursor-pointer"
+                >
+                  <Search className="w-4 h-4" />
+                </button>
+              </div>
+            </form>
+          )}
         </div>
 
         {/* Sub-navigation bar */}

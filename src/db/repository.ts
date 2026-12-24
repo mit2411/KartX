@@ -4,6 +4,7 @@ import { db } from './index.ts';
 import {
   addresses,
   adminAlerts,
+  appSettings,
   callRecordings,
   cartItems,
   categories,
@@ -66,7 +67,34 @@ export function generateTrackingId(): string {
   return `KRT-${part}`;
 }
 
+let runtimeSchemaPromise: Promise<void> | null = null;
+
+export async function ensureRuntimeSchema(): Promise<void> {
+  if (!runtimeSchemaPromise) {
+    runtimeSchemaPromise = (async () => {
+      try {
+        await db.execute(sql`
+          ALTER TABLE IF EXISTS call_recordings
+          ADD COLUMN IF NOT EXISTS transcript_keywords text DEFAULT ''
+        `);
+        await db.execute(sql`
+          CREATE TABLE IF NOT EXISTS app_settings (
+            key text PRIMARY KEY,
+            value text NOT NULL,
+            updated_at timestamp DEFAULT now() NOT NULL
+          )
+        `);
+      } catch (err) {
+        runtimeSchemaPromise = null;
+        console.error('Runtime schema check skipped:', err);
+      }
+    })();
+  }
+  return runtimeSchemaPromise;
+}
+
 export async function ensureCatalogSeeded(): Promise<void> {
+  await ensureRuntimeSchema();
   if (!seedPromise) {
     seedPromise = (async () => {
       try {
@@ -771,7 +799,7 @@ export async function recordCommsResults(userUid: string | null, results: CommsR
 }
 
 export async function createAdminAlert(params: {
-  type: 'review' | 'order' | 'ticket';
+  type: 'review' | 'order' | 'ticket' | 'call';
   referenceId: number;
   message: string;
 }) {
@@ -1414,29 +1442,58 @@ export async function listHelpTicketsForUser(userUid: string) {
     .orderBy(desc(helpTickets.createdAt));
 }
 
+export async function getStoredAdminPasswordHash(): Promise<{ salt: string; hashHex: string } | null> {
+  await ensureRuntimeSchema();
+  const [row] = await db
+    .select()
+    .from(appSettings)
+    .where(eq(appSettings.key, 'admin_password_hash'))
+    .limit(1);
+  if (!row || !row.value.includes(':')) return null;
+  const [salt, hashHex] = row.value.split(':');
+  if (!salt || !hashHex) return null;
+  return { salt, hashHex };
+}
+
+export async function setStoredAdminPasswordHash(salt: string, hashHex: string): Promise<void> {
+  await ensureRuntimeSchema();
+  const value = `${salt}:${hashHex}`;
+  await db
+    .insert(appSettings)
+    .values({ key: 'admin_password_hash', value, updatedAt: new Date() })
+    .onConflictDoUpdate({
+      target: appSettings.key,
+      set: { value, updatedAt: new Date() },
+    });
+}
+
 export async function saveCallRecording(params: {
   userUid: string;
   ticketId?: number | null;
   duration: number;
   mimeType: string;
-  audioData: string;
+  audioData?: string | null;
+  transcriptKeywords?: string;
+  recordingUrlOverride?: string | null;
 }) {
+  await ensureRuntimeSchema();
   const [created] = await db
     .insert(callRecordings)
     .values({
       userUid: params.userUid,
       ticketId: params.ticketId ?? null,
-      recordingUrl: '/api/help/recordings/pending',
+      recordingUrl: params.recordingUrlOverride || '/api/help/recordings/pending',
       duration: params.duration,
       mimeType: params.mimeType,
-      audioData: params.audioData,
+      transcriptKeywords: (params.transcriptKeywords ?? '').slice(0, 300),
+      audioData: params.audioData ?? null,
     })
     .returning();
 
-  const url = `/api/help/recordings/${created.id}/audio`;
+  const finalUrl = params.recordingUrlOverride || `/api/help/recordings/${created.id}/audio`;
   const [updated] = await db
     .update(callRecordings)
-    .set({ recordingUrl: url })
+    .set({ recordingUrl: finalUrl })
     .where(eq(callRecordings.id, created.id))
     .returning({
       id: callRecordings.id,
@@ -1445,12 +1502,111 @@ export async function saveCallRecording(params: {
       recordingUrl: callRecordings.recordingUrl,
       duration: callRecordings.duration,
       mimeType: callRecordings.mimeType,
+      transcriptKeywords: callRecordings.transcriptKeywords,
       createdAt: callRecordings.createdAt,
     });
   return updated;
 }
 
+export async function completeSupportCall(params: {
+  userUid: string;
+  userName?: string;
+  userEmail?: string;
+  detectedIssue: string;
+  transcriptKeywords: string;
+  summaryText: string;
+  chatTranscript?: string;
+  duration: number;
+  mimeType: string;
+  audioData?: string | null;
+  recordingUrlOverride?: string | null;
+}) {
+  await ensureRuntimeSchema();
+  const cleanIssue = params.detectedIssue.trim().slice(0, 120) || 'General Support';
+  const cleanKeywords = params.transcriptKeywords.trim().slice(0, 300) || cleanIssue;
+  const ticketBody = [
+    params.summaryText.trim(),
+    params.chatTranscript?.trim() ? `\n--- Call Assistant Transcript ---\n${params.chatTranscript.trim()}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n')
+    .slice(0, 2000);
+
+  // 1. Auto-create help ticket linked to the call
+  const [ticket] = await db
+    .insert(helpTickets)
+    .values({
+      userUid: params.userUid,
+      subject: cleanIssue,
+      message: ticketBody,
+      status: 'auto-created from call',
+    })
+    .returning();
+
+  // 2. Save call recording linked to the ticket
+  const recording = await saveCallRecording({
+    userUid: params.userUid,
+    ticketId: ticket.id,
+    duration: Math.max(0, Math.round(params.duration)),
+    mimeType: params.mimeType || 'audio/webm',
+    audioData: params.audioData ?? null,
+    transcriptKeywords: cleanKeywords,
+    recordingUrlOverride: params.recordingUrlOverride ?? null,
+  });
+
+  // 3. Create real-time admin alert for dashboard bell
+  const callerLabel = params.userName || params.userEmail || params.userUid;
+  const alertMessage = `New support call from ${callerLabel}, issue: ${cleanIssue}, duration: ${Math.max(0, Math.round(params.duration))}s`;
+  const alert = await createAdminAlert({
+    type: 'call',
+    referenceId: recording.id,
+    message: alertMessage,
+  });
+  emitAdminAlert('admin_ticket', ticket);
+  emitAdminAlert('admin_call', { ticket, recording, alert });
+
+  // 4. Optional Email / SMS / WhatsApp summary to admin (never blocks or fails the call)
+  try {
+    const admin = getAdminContacts();
+    const tasks: Promise<CommsResult>[] = [];
+    if (admin.email) {
+      tasks.push(
+        sendEmailResend({
+          to: admin.email,
+          subject: `[Kartx Call #${recording.id}] ${cleanIssue}`,
+          text: `${alertMessage}\nTicket #${ticket.id} (${ticket.status})\nSummary: ${params.summaryText}`,
+        }),
+      );
+    }
+    if (admin.whatsapp) {
+      tasks.push(
+        sendWhatsAppAuto({
+          to: admin.whatsapp,
+          message: `Kartx Call Alert: ${alertMessage}. Ticket #${ticket.id}.`,
+        }),
+      );
+    }
+    if (admin.phone) {
+      tasks.push(
+        sendSmsAuto({
+          to: admin.phone,
+          message: `Kartx: ${alertMessage}. Ticket #${ticket.id}.`,
+        }),
+      );
+    }
+    if (tasks.length > 0) {
+      const results = await Promise.all(tasks);
+      recordCommsResults(params.userUid, results).catch(() => {});
+    }
+  } catch {
+    // Non-blocking when comms env vars are not configured
+  }
+
+  return { ticket, recording, alert, summary: params.summaryText };
+}
+
 export async function listCallRecordingsForUser(userUid: string) {
+  await ensureRuntimeSchema();
   return db
     .select({
       id: callRecordings.id,
@@ -1459,6 +1615,7 @@ export async function listCallRecordingsForUser(userUid: string) {
       recordingUrl: callRecordings.recordingUrl,
       duration: callRecordings.duration,
       mimeType: callRecordings.mimeType,
+      transcriptKeywords: callRecordings.transcriptKeywords,
       createdAt: callRecordings.createdAt,
     })
     .from(callRecordings)
@@ -1467,6 +1624,7 @@ export async function listCallRecordingsForUser(userUid: string) {
 }
 
 export async function getCallRecordingById(id: number) {
+  await ensureRuntimeSchema();
   const [row] = await db.select().from(callRecordings).where(eq(callRecordings.id, id)).limit(1);
   return row ?? null;
 }
@@ -1510,6 +1668,8 @@ export async function getAdminAnalytics() {
     const [
       allOrders,
       allProducts,
+      allCategories,
+      allAddresses,
       allUsers,
       allQuestions,
       allTracking,
@@ -1526,6 +1686,8 @@ export async function getAdminAnalytics() {
     ] = await Promise.all([
       db.select().from(orders).orderBy(desc(orders.createdAt)),
       db.select().from(products).orderBy(desc(products.id)),
+      db.select().from(categories).orderBy(asc(categories.id)),
+      db.select().from(addresses).orderBy(desc(addresses.createdAt)).limit(200),
       db.select().from(users).orderBy(desc(users.createdAt)),
       db.select().from(productQuestions).orderBy(desc(productQuestions.createdAt)).limit(50),
       db.select().from(orderTracking).orderBy(desc(orderTracking.timestamp)).limit(200),
@@ -1543,6 +1705,7 @@ export async function getAdminAnalytics() {
           recordingUrl: callRecordings.recordingUrl,
           duration: callRecordings.duration,
           mimeType: callRecordings.mimeType,
+          transcriptKeywords: callRecordings.transcriptKeywords,
           createdAt: callRecordings.createdAt,
         })
         .from(callRecordings)
@@ -1622,6 +1785,8 @@ export async function getAdminAnalytics() {
       trackingSessions: allTrackingSessions,
       adminAlerts: allAdminAlerts,
       products: allProducts,
+      categories: allCategories,
+      addresses: allAddresses,
       users: allUsers.map((u) => ({
         id: u.id,
         uid: u.uid,
@@ -1685,9 +1850,12 @@ export async function adminUpdateProduct(
   data: {
     name?: string;
     price?: number;
+    originalPrice?: number | null;
+    imageUrl?: string;
     stock?: number;
     category?: string;
     description?: string;
+    specs?: string;
   },
 ) {
   try {
@@ -1702,12 +1870,20 @@ export async function adminUpdateProduct(
           ? {
               price: data.price,
               originalPrice:
-                data.price < existing.price ? existing.price : existing.originalPrice,
+                data.originalPrice !== undefined
+                  ? data.originalPrice
+                  : data.price < existing.price
+                    ? existing.price
+                    : existing.originalPrice,
             }
-          : {}),
+          : data.originalPrice !== undefined
+            ? { originalPrice: data.originalPrice }
+            : {}),
+        ...(data.imageUrl !== undefined ? { imageUrl: data.imageUrl } : {}),
         ...(data.stock !== undefined ? { stock: data.stock } : {}),
         ...(data.category !== undefined ? { category: data.category } : {}),
         ...(data.description !== undefined ? { description: data.description } : {}),
+        ...(data.specs !== undefined ? { specs: data.specs } : {}),
       })
       .where(eq(products.id, id))
       .returning();

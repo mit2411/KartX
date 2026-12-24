@@ -266,6 +266,7 @@ export const callRecordings = pgTable('call_recordings', {
   recordingUrl: text('recording_url').notNull(),
   duration: integer('duration').notNull().default(0),
   mimeType: text('mime_type').notNull().default('audio/webm'),
+  transcriptKeywords: text('transcript_keywords').default(''),
   audioData: text('audio_data'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
@@ -315,6 +316,12 @@ export const sitePages = pgTable('site_pages', {
   slug: text('slug').notNull().unique(),
   title: text('title').notNull(),
   contentHtml: text('content_html').notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const appSettings = pgTable('app_settings', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 

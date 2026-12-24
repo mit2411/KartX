@@ -95,6 +95,9 @@ export function subscribeAdminAlertStream(res: Response): () => void {
   };
 }
 
-export function emitAdminAlert(event: 'admin_alert' | 'admin_review' | 'admin_ticket', payload: unknown) {
+export function emitAdminAlert(
+  event: 'admin_alert' | 'admin_review' | 'admin_ticket' | 'admin_call',
+  payload: unknown,
+) {
   for (const res of adminAlertStreams) writeSse(res, event, payload);
 }
