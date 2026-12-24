@@ -48,24 +48,7 @@ export function CartPage() {
     }
   };
 
-  if (!firebaseUser) {
-    return (
-      <div className="max-w-[720px] mx-auto px-4 py-20 text-center">
-        <ShoppingBag className="w-8 h-8 text-gray-400 mx-auto" />
-        <h1 className="mt-4 font-display text-2xl font-bold">Sign in to view your bag</h1>
-        <p className="mt-2 text-sm text-gray-500">Your bag syncs securely to your Kartx account.</p>
-        <button
-          type="button"
-          onClick={() => navigate('/login')}
-          className="mt-6 px-5 py-2.5 text-sm font-semibold text-white bg-[#1E3A8A] rounded-lg cursor-pointer"
-        >
-          Sign In
-        </button>
-      </div>
-    );
-  }
-
-  if (cartLoading) {
+  if (cartLoading && cartItems.length === 0) {
     return (
       <div className="max-w-[1200px] mx-auto px-4 py-12 animate-pulse space-y-4">
         <div className="h-8 w-44 bg-gray-200 dark:bg-slate-800 rounded" />
@@ -240,10 +223,17 @@ export function CartPage() {
 
           <button
             type="button"
-            onClick={() => navigate('/checkout')}
+            onClick={() => {
+              if (!firebaseUser) {
+                showToast('Sign in to complete checkout. Your bag items are saved.', 'info');
+                navigate('/login');
+                return;
+              }
+              navigate('/checkout');
+            }}
             className="kartx-btn-primary w-full inline-flex items-center justify-center gap-2 py-3.5 px-5 text-sm font-bold"
           >
-            <span>Proceed to Checkout</span>
+            <span>{firebaseUser ? 'Proceed to Checkout' : 'Sign In to Checkout'}</span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </aside>

@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowLeftRight,
   Bell,
+  Check,
   ChevronDown,
   Heart,
   Minus,
@@ -47,6 +48,7 @@ export function ProductDetailPage({ productId }: { productId: number }) {
   const [product, setProduct] = useState<Product | null>(cachedProduct);
   const [loading, setLoading] = useState(!cachedProduct);
   const [quantity, setQuantity] = useState(1);
+  const [addedFlash, setAddedFlash] = useState(false);
   const [openAccordion, setOpenAccordion] = useState<'description' | 'specs' | 'reviews' | null>('description');
 
   const [reviews, setReviews] = useState<Review[]>([]);
@@ -70,7 +72,7 @@ export function ProductDetailPage({ productId }: { productId: number }) {
   }, [firebaseUser]);
 
   useEffect(() => {
-    const instant = allProducts.find((p) => p.id === productId) ?? null;
+    const instant = cachedProduct;
     if (instant) {
       setProduct(instant);
       setLoading(false);
@@ -94,7 +96,8 @@ export function ProductDetailPage({ productId }: { productId: number }) {
       })
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, [productId, allProducts, recordViewed]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [productId, recordViewed]);
 
   // Real-time SSE live reviews sync (INSERT / UPDATE / DELETE) without page refresh
   useEffect(() => {
@@ -486,27 +489,33 @@ export function ProductDetailPage({ productId }: { productId: number }) {
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <motion.button
-                    whileTap={{ scale: 0.97 }}
-                    type="button"
-                    onClick={() => addToCart(product, quantity)}
-                    className="kartx-btn-primary w-full py-3.5 px-4 text-sm font-bold inline-flex items-center justify-center gap-2"
-                  >
-                    <ShoppingCart className="w-4 h-4" />
-                    <span>Add to Bag</span>
-                  </motion.button>
-                  <motion.button
-                    whileTap={{ scale: 0.97 }}
+                  <button
                     type="button"
                     onClick={async () => {
-                      await addToCart(product, quantity);
-                      navigate('/checkout');
+                      const ok = await addToCart(product, quantity);
+                      if (ok) {
+                        setAddedFlash(true);
+                        window.setTimeout(() => setAddedFlash(false), 1200);
+                      }
                     }}
-                    className="kartx-btn-accent w-full py-3.5 px-4 text-sm font-bold inline-flex items-center justify-center gap-2"
+                    className="kartx-btn-primary w-full py-3.5 px-4 text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    {addedFlash ? <Check className="w-4 h-4" /> : <ShoppingCart className="w-4 h-4" />}
+                    <span>{addedFlash ? 'Added to Bag!' : 'Add to Bag'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const ok = await addToCart(product, quantity);
+                      if (ok) {
+                        navigate(firebaseUser ? '/checkout' : '/cart');
+                      }
+                    }}
+                    className="kartx-btn-accent w-full py-3.5 px-4 text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Zap className="w-4 h-4" />
                     <span>Buy Now</span>
-                  </motion.button>
+                  </button>
                 </div>
               </div>
             ) : (

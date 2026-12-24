@@ -9,24 +9,8 @@ import { formatDateTime, formatMoney, formatShortDate } from '../lib/format.ts';
 import type { Coupon, Review, SavedAddress } from '../types.ts';
 
 export function WishlistPage() {
-  const { wishlist, firebaseUser, currency, allProducts, navigate, addToCart, toggleWishlist } =
+  const { wishlist, currency, allProducts, navigate, addToCart, toggleWishlist } =
     useApp();
-
-  if (!firebaseUser) {
-    return (
-      <div className="max-w-[720px] mx-auto px-4 py-20 text-center">
-        <Heart className="w-8 h-8 text-gray-400 mx-auto" />
-        <h1 className="mt-4 font-display text-2xl font-bold">Sign in to view your wishlist</h1>
-        <button
-          type="button"
-          onClick={() => navigate('/login')}
-          className="mt-6 px-5 py-2.5 text-sm font-semibold text-white bg-[#1E3A8A] rounded-lg cursor-pointer"
-        >
-          Sign In
-        </button>
-      </div>
-    );
-  }
 
   return (
     <div className="max-w-[1100px] mx-auto px-4 sm:px-6 py-8 sm:py-10">

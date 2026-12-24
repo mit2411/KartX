@@ -10,16 +10,26 @@ export interface CommsResult {
   status: string;
 }
 
+function readConfiguredEnv(name: string): string | undefined {
+  const raw = process.env[name]?.trim();
+  if (!raw) return undefined;
+  const lower = raw.toLowerCase();
+  if (lower === 'none' || lower === 'n/a' || lower === 'unset' || lower === 'no key selected') {
+    return undefined;
+  }
+  return raw;
+}
+
 export async function sendEmailResend(params: {
   to: string;
   subject: string;
   text: string;
   html?: string;
 }): Promise<CommsResult> {
-  const apiKey = process.env['RESEND_API_KEY']?.trim();
+  const apiKey = readConfiguredEnv('RESEND_API_KEY');
   const from =
-    process.env['RESEND_FROM_EMAIL']?.trim() ||
-    process.env['NOTIFICATION_EMAIL_FROM']?.trim() ||
+    readConfiguredEnv('RESEND_FROM_EMAIL') ||
+    readConfiguredEnv('NOTIFICATION_EMAIL_FROM') ||
     'Kartx <onboarding@resend.dev>';
   if (!apiKey || !params.to) {
     return {
@@ -61,10 +71,10 @@ export async function sendEmailResend(params: {
 }
 
 export async function sendSmsAuto(params: { to: string; message: string }): Promise<CommsResult> {
-  const fast2smsKey = process.env['FAST2SMS_API_KEY']?.trim();
-  const twilioSid = process.env['TWILIO_ACCOUNT_SID']?.trim();
-  const twilioToken = process.env['TWILIO_AUTH_TOKEN']?.trim();
-  const twilioFrom = process.env['TWILIO_FROM_NUMBER']?.trim();
+  const fast2smsKey = readConfiguredEnv('FAST2SMS_API_KEY');
+  const twilioSid = readConfiguredEnv('TWILIO_ACCOUNT_SID');
+  const twilioToken = readConfiguredEnv('TWILIO_AUTH_TOKEN');
+  const twilioFrom = readConfiguredEnv('TWILIO_FROM_NUMBER');
 
   if (!params.to) {
     return { channel: 'sms', recipient: 'missing', content: params.message, status: 'skipped_no_recipient' };
@@ -134,10 +144,10 @@ export async function sendSmsAuto(params: { to: string; message: string }): Prom
 
 export async function sendWhatsAppAuto(params: { to: string; message: string }): Promise<CommsResult> {
   const waToken =
-    process.env['WHATSAPP_CLOUD_TOKEN']?.trim() ||
-    process.env['WHATSAPP_CLOUD_API_TOKEN']?.trim();
-  const waPhoneId = process.env['WHATSAPP_PHONE_NUMBER_ID']?.trim();
-  const callMeBotKey = process.env['CALLMEBOT_API_KEY']?.trim();
+    readConfiguredEnv('WHATSAPP_CLOUD_TOKEN') ||
+    readConfiguredEnv('WHATSAPP_CLOUD_API_TOKEN');
+  const waPhoneId = readConfiguredEnv('WHATSAPP_PHONE_NUMBER_ID');
+  const callMeBotKey = readConfiguredEnv('CALLMEBOT_API_KEY');
 
   if (!params.to) {
     return { channel: 'whatsapp', recipient: 'missing', content: params.message, status: 'skipped_no_recipient' };

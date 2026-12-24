@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import { motion } from 'framer-motion';
-import { ArrowLeftRight, Heart, ShoppingCart, Star, Truck } from 'lucide-react';
+import { ArrowLeftRight, Check, Heart, ShoppingCart, Star, Truck } from 'lucide-react';
 import { formatMoney } from '../lib/format.ts';
 import type { CurrencyCode, Product } from '../types.ts';
 import { ProductMedia } from './ProductMedia.tsx';
@@ -58,6 +59,14 @@ export function ProductCard({
     ? Math.round(((product.originalPrice! - product.price) / product.originalPrice!) * 100)
     : 0;
   const outOfStock = product.stock <= 0;
+  const [added, setAdded] = useState(false);
+
+  const handleAdd = () => {
+    if (outOfStock || busy) return;
+    onAddToCart(product);
+    setAdded(true);
+    window.setTimeout(() => setAdded(false), 1100);
+  };
 
   if (layout === 'list') {
     return (
@@ -66,8 +75,7 @@ export function ProductCard({
         whileInView={{ opacity: 1, y: 0 }}
         viewport={{ once: true, amount: 0.1 }}
         transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
-        whileHover={{ y: -2 }}
-        className="group kartx-card kartx-card-hover flex flex-col sm:flex-row gap-4 sm:gap-6 p-4"
+        className="group kartx-card flex flex-col sm:flex-row gap-4 sm:gap-6 p-4"
       >
         <div className="relative w-full sm:w-56 aspect-[4/3] rounded-xl overflow-hidden bg-gradient-to-br from-slate-100 to-slate-200/70 dark:from-slate-800 dark:to-slate-900 shrink-0">
           <button
@@ -168,16 +176,18 @@ export function ProductCard({
               >
                 <ArrowLeftRight className="w-4 h-4" />
               </motion.button>
-              <motion.button
-                whileTap={{ scale: 0.96 }}
+              <button
                 type="button"
                 disabled={outOfStock || busy}
-                onClick={() => onAddToCart(product)}
-                className="kartx-btn-accent inline-flex items-center gap-1.5 px-5 py-2.5 text-xs font-bold whitespace-nowrap"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleAdd();
+                }}
+                className="kartx-btn-accent inline-flex items-center gap-1.5 px-5 py-2.5 text-xs font-bold whitespace-nowrap cursor-pointer"
               >
-                <ShoppingCart className="w-3.5 h-3.5" />
-                <span>{outOfStock ? 'Out of Stock' : busy ? 'Adding…' : 'Add to Cart'}</span>
-              </motion.button>
+                {added ? <Check className="w-3.5 h-3.5" /> : <ShoppingCart className="w-3.5 h-3.5" />}
+                <span>{outOfStock ? 'Out of Stock' : added ? 'Added!' : busy ? 'Adding…' : 'Add to Cart'}</span>
+              </button>
             </div>
           </div>
         </div>
@@ -186,9 +196,7 @@ export function ProductCard({
   }
 
   return (
-    <motion.article
-      whileHover={{ y: -4 }}
-      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+    <article
       className="group kartx-card kartx-card-hover flex flex-col p-3 h-full"
     >
       {/* Image Container with subtle gradient backdrop */}
@@ -255,11 +263,11 @@ export function ProductCard({
             <button
               type="button"
               disabled={busy}
-              onClick={() => onAddToCart(product)}
+              onClick={handleAdd}
               className="w-full py-2 px-3 rounded-[10px] bg-slate-900/88 hover:bg-[#F97316] backdrop-blur-md text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-lg"
             >
-              <ShoppingCart className="w-3.5 h-3.5" />
-              <span>{busy ? 'Adding…' : 'Quick Add'}</span>
+              {added ? <Check className="w-3.5 h-3.5" /> : <ShoppingCart className="w-3.5 h-3.5" />}
+              <span>{added ? 'Added!' : busy ? 'Adding…' : 'Quick Add'}</span>
             </button>
           </div>
         )}
@@ -311,18 +319,20 @@ export function ProductCard({
 
         {/* Bottom CTA */}
         <div className="mt-auto pt-3">
-          <motion.button
-            whileTap={{ scale: 0.96 }}
+          <button
             type="button"
             disabled={outOfStock || busy}
-            onClick={() => onAddToCart(product)}
-            className="kartx-btn-primary w-full py-2.5 px-3 inline-flex items-center justify-center gap-1.5 text-xs font-bold whitespace-nowrap"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleAdd();
+            }}
+            className="kartx-btn-primary w-full py-2.5 px-3 inline-flex items-center justify-center gap-1.5 text-xs font-bold whitespace-nowrap cursor-pointer"
           >
-            <ShoppingCart className="w-3.5 h-3.5" />
-            <span>{outOfStock ? 'Out of Stock' : busy ? 'Adding…' : 'Add to Cart'}</span>
-          </motion.button>
+            {added ? <Check className="w-3.5 h-3.5" /> : <ShoppingCart className="w-3.5 h-3.5" />}
+            <span>{outOfStock ? 'Out of Stock' : added ? 'Added!' : busy ? 'Adding…' : 'Add to Cart'}</span>
+          </button>
         </div>
       </div>
-    </motion.article>
+    </article>
   );
 }

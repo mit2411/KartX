@@ -156,7 +156,7 @@ function KartxRouter() {
         <Footer
           currency={currency}
           darkMode={darkMode}
-          isAdmin={profile?.role === 'admin' || Boolean(adminToken)}
+          isAdmin={Boolean(adminToken)}
           onToggleCurrency={toggleCurrency}
           onToggleDarkMode={toggleDarkMode}
           onNavigate={navigate}

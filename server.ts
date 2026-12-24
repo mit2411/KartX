@@ -161,22 +161,7 @@ const requireAdminAccess = (req: AuthRequest, res: Response, next: NextFunction)
     next();
     return;
   }
-  requireAuth(req, res, async () => {
-    if (!req.user) {
-      res.status(401).json({ error: 'Admin authentication required.' });
-      return;
-    }
-    try {
-      const dbUser = await getUserByUid(req.user.uid);
-      if (!dbUser || dbUser.role !== 'admin') {
-        res.status(403).json({ error: 'Admin access required.' });
-        return;
-      }
-      next();
-    } catch {
-      res.status(500).json({ error: 'Unable to verify admin access.' });
-    }
-  });
+  res.status(401).json({ error: 'Database portal is locked. Enter the database password to continue.' });
 };
 
 // Validation schemas
@@ -1728,7 +1713,7 @@ app.post('/api/admin/lock', (req: Request, res: Response) => {
   res.json({ locked: true });
 });
 
-// Admin Dashboard APIs (protected by Firebase admin role OR server-verified X-Admin-Token)
+// Admin Dashboard APIs (protected strictly by server-verified X-Admin-Token issued after database password login)
 app.get('/api/admin/analytics', requireAdminAccess, async (_req: AuthRequest, res: Response) => {
   try {
     const data = await getAdminAnalytics();

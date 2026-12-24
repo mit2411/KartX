@@ -17,12 +17,16 @@ import {
 import {
   Activity,
   AlertTriangle,
+  ArrowLeft,
   ArrowUpDown,
   BarChart3,
   Bell,
   ChevronLeft,
   ChevronRight,
+  Database,
   Download,
+  Eye,
+  EyeOff,
   FileText,
   FolderKanban,
   Heart,
@@ -40,6 +44,7 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
+  ShieldCheck,
   ShoppingBag,
   ShoppingCart,
   Star,
@@ -54,7 +59,6 @@ import { AdminSitePagesEditor } from '../components/AdminSitePagesEditor.tsx';
 import { Breadcrumbs } from '../components/Breadcrumbs.tsx';
 import { AnimatedNumber } from '../components/MotionPrimitives.tsx';
 import { useApp } from '../lib/context.tsx';
-import { auth } from '../lib/firebase.ts';
 import { formatDateTime, formatINR } from '../lib/format.ts';
 import { supabase } from '../lib/supabase.ts';
 import {
@@ -463,14 +467,104 @@ export function AdminPage() {
   const [pwBusy, setPwBusy] = useState(false);
   const [pwError, setPwError] = useState<string | null>(null);
 
-  const hasAccess = Boolean(adminToken) || profile?.role === 'admin';
+  const hasAccess = Boolean(adminToken);
 
-  // Protect /admin: redirect to home if not logged in as admin
+  const [gateLoading, setGateLoading] = useState(!hasAccess);
+  const [gateMode, setGateMode] = useState<'unlock' | 'claim'>('unlock');
+  const [gatePassword, setGatePassword] = useState('');
+  const [gateConfirm, setGateConfirm] = useState('');
+  const [gateShowPw, setGateShowPw] = useState(false);
+  const [gateBusy, setGateBusy] = useState(false);
+  const [gateError, setGateError] = useState<string | null>(null);
+  const [gateLockSec, setGateLockSec] = useState(0);
+
   useEffect(() => {
-    if (!hasAccess) {
-      navigate('/');
+    if (gateLockSec <= 0) return;
+    const t = window.setInterval(() => {
+      setGateLockSec((s) => (s > 1 ? s - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [gateLockSec]);
+
+  useEffect(() => {
+    if (hasAccess) {
+      setGateLoading(false);
+      return;
     }
-  }, [hasAccess, navigate]);
+    let cancelled = false;
+    setGateLoading(true);
+    setGateError(null);
+    fetch('/api/admin/status')
+      .then((r) => r.json())
+      .then((status) => {
+        if (cancelled) return;
+        const alreadySet = Boolean(status.envConfigured || status.claimed || status.hasCustomPassword);
+        setGateMode(alreadySet ? 'unlock' : 'claim');
+      })
+      .catch(() => {
+        if (!cancelled) setGateMode('unlock');
+      })
+      .finally(() => {
+        if (!cancelled) setGateLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasAccess]);
+
+  const handleGateSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (gateLockSec > 0) return;
+    setGateError(null);
+    if (gateMode === 'claim') {
+      if (gatePassword.length < 6) {
+        setGateError('Password must be at least 6 characters.');
+        return;
+      }
+      if (gatePassword !== gateConfirm) {
+        setGateError('Passwords do not match.');
+        return;
+      }
+    }
+    setGateBusy(true);
+    try {
+      const endpoint = gateMode === 'claim' ? '/api/admin/claim' : '/api/admin/unlock';
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: gatePassword }),
+      });
+      const payload = await res.json();
+      if (!res.ok) {
+        if (payload.needsSetup) {
+          setGateMode('claim');
+          setGateError('No database password set yet. Create your password below.');
+          return;
+        }
+        if (res.status === 429 && typeof payload.retryAfterSec === 'number') {
+          setGateLockSec(payload.retryAfterSec);
+        }
+        setGateError(payload.error ?? 'Incorrect database password.');
+        showToast(payload.error ?? 'Access denied.', 'error');
+        return;
+      }
+      setAdminToken(payload.adminToken);
+      setGatePassword('');
+      setGateConfirm('');
+      setGateError(null);
+      setGateLockSec(0);
+      showToast(
+        gateMode === 'claim'
+          ? 'Database password saved and portal unlocked!'
+          : 'Database portal unlocked.',
+        'success',
+      );
+    } catch {
+      setGateError('Unable to reach server. Please try again.');
+    } finally {
+      setGateBusy(false);
+    }
+  };
 
   const adminFetch = useCallback(
     async (input: string, init: RequestInit = {}) => {
@@ -480,9 +574,6 @@ export function AdminPage() {
       }
       if (adminToken) {
         headers.set('X-Admin-Token', adminToken);
-      } else if (auth.currentUser) {
-        const idToken = await auth.currentUser.getIdToken();
-        headers.set('Authorization', `Bearer ${idToken}`);
       }
       return fetch(input, { ...init, headers });
     },
@@ -490,13 +581,19 @@ export function AdminPage() {
   );
 
   const load = useCallback(async () => {
-    if (!hasAccess) {
+    if (!adminToken) {
       setLoading(false);
       return;
     }
     setLoading(true);
     try {
       const res = await adminFetch('/api/admin/analytics');
+      if (res.status === 401) {
+        setAdminToken(null);
+        setData(null);
+        showToast('Database portal locked. Enter your password to continue.', 'info');
+        return;
+      }
       if (res.ok) {
         const payload = (await res.json()) as AdminPayload;
         setData(payload);
@@ -504,14 +601,18 @@ export function AdminPage() {
       } else {
         setData(null);
       }
+    } catch {
+      setData(null);
     } finally {
       setLoading(false);
     }
-  }, [hasAccess, adminToken, adminFetch]);
+  }, [adminToken, adminFetch, setAdminToken, showToast]);
 
   useEffect(() => {
-    load();
-  }, [load, firebaseUser]);
+    if (adminToken) {
+      void load();
+    }
+  }, [adminToken, load]);
 
   useEffect(() => {
     return () => {
@@ -521,22 +622,13 @@ export function AdminPage() {
 
   // Real-time SSE + Supabase Realtime subscriptions
   useEffect(() => {
-    if (!hasAccess) return;
+    if (!adminToken) return;
     const abortCtrl = new AbortController();
 
     (async () => {
       try {
-        const headers: Record<string, string> = {};
-        if (adminToken) {
-          headers['X-Admin-Token'] = adminToken;
-        } else if (auth.currentUser) {
-          const idToken = await auth.currentUser.getIdToken();
-          headers['Authorization'] = `Bearer ${idToken}`;
-        } else {
-          return;
-        }
         const res = await fetch('/api/stream/admin/alerts', {
-          headers,
+          headers: { 'X-Admin-Token': adminToken },
           signal: abortCtrl.signal,
         });
         if (!res.ok || !res.body) return;
@@ -620,7 +712,129 @@ export function AdminPage() {
   );
 
   if (!hasAccess) {
-    return null;
+    return (
+      <div className="max-w-[520px] mx-auto px-4 sm:px-6 py-12 sm:py-16">
+        <div className="kartx-card p-7 sm:p-9 space-y-6 shadow-xl">
+          <div className="flex flex-col items-center text-center space-y-3">
+            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-[#1E3A8A] to-indigo-600 text-white flex items-center justify-center shadow-lg shadow-blue-900/20">
+              {gateMode === 'claim' ? <Database className="w-7 h-7" /> : <Lock className="w-7 h-7" />}
+            </div>
+            <div>
+              <h1 className="font-display text-2xl font-extrabold tracking-tight text-[#1F2937] dark:text-[#F1F5F9]">
+                {gateMode === 'claim' ? 'Create Database Password' : 'Database Portal'}
+              </h1>
+              <p className="mt-1.5 text-sm text-[#6B7280] dark:text-[#94A3B8] leading-relaxed">
+                {gateMode === 'claim'
+                  ? 'Set a custom password (minimum 6 characters). This portal will only open when you enter this password.'
+                  : 'Enter your database password to unlock all tables, orders, users, and store controls.'}
+              </p>
+            </div>
+          </div>
+
+          {gateLoading ? (
+            <div className="py-6 flex items-center justify-center gap-2.5 text-sm text-[#6B7280]">
+              <RefreshCw className="w-4 h-4 animate-spin text-[#1E3A8A]" />
+              <span>Checking portal status...</span>
+            </div>
+          ) : (
+            <form onSubmit={handleGateSubmit} className="space-y-4">
+              {gateError && (
+                <div className="px-3.5 py-2.5 rounded-[10px] bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-xs text-[#DC2626] dark:text-red-400 font-medium">
+                  {gateError}
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-[#1F2937] dark:text-slate-200">
+                  {gateMode === 'claim' ? 'New Database Password' : 'Database Password'}
+                </label>
+                <div className="relative">
+                  <KeyRound className="w-4 h-4 text-[#6B7280] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type={gateShowPw ? 'text' : 'password'}
+                    required
+                    autoFocus
+                    disabled={gateBusy || gateLockSec > 0}
+                    minLength={gateMode === 'claim' ? 6 : 1}
+                    value={gatePassword}
+                    onChange={(e) => setGatePassword(e.target.value)}
+                    placeholder={
+                      gateLockSec > 0
+                        ? `Locked for ${gateLockSec}s...`
+                        : gateMode === 'claim'
+                          ? 'Choose password (min 6 characters)'
+                          : 'Enter database password'
+                    }
+                    className="kartx-input w-full pl-10 pr-10 py-2.5 text-sm disabled:opacity-60"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setGateShowPw((s) => !s)}
+                    aria-label={gateShowPw ? 'Hide password' : 'Show password'}
+                    className="p-1.5 absolute right-2 top-1/2 -translate-y-1/2 text-[#6B7280] hover:text-[#1F2937] dark:hover:text-white cursor-pointer"
+                  >
+                    {gateShowPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              {gateMode === 'claim' && (
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-[#1F2937] dark:text-slate-200">
+                    Confirm Password
+                  </label>
+                  <div className="relative">
+                    <ShieldCheck className="w-4 h-4 text-[#6B7280] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type={gateShowPw ? 'text' : 'password'}
+                      required
+                      disabled={gateBusy}
+                      minLength={6}
+                      value={gateConfirm}
+                      onChange={(e) => setGateConfirm(e.target.value)}
+                      placeholder="Re-enter database password"
+                      className="kartx-input w-full pl-10 pr-3.5 py-2.5 text-sm disabled:opacity-60"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={gateBusy || gateLockSec > 0}
+                className="kartx-btn-primary w-full py-3 px-4 text-sm font-bold inline-flex items-center justify-center gap-2 disabled:opacity-60"
+              >
+                <Lock className="w-4 h-4" />
+                <span>
+                  {gateLockSec > 0
+                    ? `Locked (${gateLockSec}s)`
+                    : gateBusy
+                      ? 'Verifying...'
+                      : gateMode === 'claim'
+                        ? 'Save Password & Open Database'
+                        : 'Unlock Database Portal'}
+                </span>
+              </button>
+            </form>
+          )}
+
+          <div className="pt-4 border-t border-[#E5E7EB] dark:border-[#334155] flex items-center justify-between text-xs text-[#6B7280] dark:text-[#94A3B8]">
+            <button
+              type="button"
+              onClick={() => navigate('/')}
+              className="inline-flex items-center gap-1.5 font-semibold hover:text-[#1E3A8A] dark:hover:text-[#0EA5E9] cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back to Store</span>
+            </button>
+            <span className="inline-flex items-center gap-1">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#16A34A]" />
+              <span>Password protected</span>
+            </span>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   const handleMarkAlertRead = async (id: number) => {
@@ -709,8 +923,8 @@ export function AdminPage() {
         headers: { 'X-Admin-Token': adminToken },
       }).catch(() => {});
       setAdminToken(null);
-      showToast('Private portal locked.', 'info');
-      navigate('/');
+      setData(null);
+      showToast('Database portal locked.', 'info');
     }
   };
 

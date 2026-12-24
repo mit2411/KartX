@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -40,7 +41,7 @@ interface AppContextValue {
   cartCount: number;
   cartLoading: boolean;
   refreshCart: () => Promise<void>;
-  addToCart: (product: Product, qty?: number) => Promise<void>;
+  addToCart: (product: Product, qty?: number) => Promise<boolean>;
   updateCartQty: (productId: number, qty: number) => Promise<void>;
   removeCartItem: (productId: number) => Promise<void>;
   wishlist: WishlistItem[];
@@ -79,14 +80,91 @@ export function useApp() {
   return ctx;
 }
 
+function safeGetStorage(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function safeSetStorage(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage access/quota errors (e.g. restricted iframes)
+  }
+}
+
+function safeRemoveStorage(key: string): void {
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
 function readJsonArray(key: string): number[] {
   try {
-    const raw = localStorage.getItem(key);
+    const raw = safeGetStorage(key);
     const parsed = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'number') : [];
   } catch {
     return [];
   }
+}
+
+const CART_STORAGE_KEY = 'kartx-cart';
+const WISHLIST_STORAGE_KEY = 'kartx-wishlist';
+
+function readLocalCart(): CartItem[] {
+  try {
+    const raw = safeGetStorage(CART_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is CartItem =>
+        Boolean(item) &&
+        typeof item.productId === 'number' &&
+        typeof item.quantity === 'number' &&
+        item.quantity > 0 &&
+        typeof item.price === 'number',
+    );
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalCart(items: CartItem[]): void {
+  safeSetStorage(CART_STORAGE_KEY, JSON.stringify(items));
+}
+
+function computeCartTotals(items: CartItem[]): { totalAmount: number; totalCount: number } {
+  let totalAmount = 0;
+  let totalCount = 0;
+  for (const item of items) {
+    totalAmount += item.price * item.quantity;
+    totalCount += item.quantity;
+  }
+  return { totalAmount, totalCount };
+}
+
+function readLocalWishlist(): WishlistItem[] {
+  try {
+    const raw = safeGetStorage(WISHLIST_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is WishlistItem =>
+        Boolean(item) && typeof item.productId === 'number' && typeof item.name === 'string',
+    );
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalWishlist(items: WishlistItem[]): void {
+  safeSetStorage(WISHLIST_STORAGE_KEY, JSON.stringify(items));
 }
 
 const INITIAL_CATEGORIES: Category[] = SAMPLE_CATEGORIES.map((c, idx) => ({
@@ -129,11 +207,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [categories, setCategories] = useState<Category[]>(INITIAL_CATEGORIES);
   const [allProducts, setAllProducts] = useState<Product[]>(INITIAL_PRODUCTS);
   const [productsLoading, setProductsLoading] = useState(false);
-  const [cartItems, setCartItems] = useState<CartItem[]>([]);
-  const [cartTotal, setCartTotal] = useState(0);
-  const [cartCount, setCartCount] = useState(0);
+  const [cartItems, setCartItems] = useState<CartItem[]>(() => readLocalCart());
+  const [cartTotal, setCartTotal] = useState(() => computeCartTotals(readLocalCart()).totalAmount);
+  const [cartCount, setCartCount] = useState(() => computeCartTotals(readLocalCart()).totalCount);
   const [cartLoading, setCartLoading] = useState(false);
-  const [wishlist, setWishlist] = useState<WishlistItem[]>([]);
+  const [wishlist, setWishlist] = useState<WishlistItem[]>(() => readLocalWishlist());
+  const cartItemsRef = useRef<CartItem[]>(cartItems);
+  const wishlistRef = useRef<WishlistItem[]>(wishlist);
+  const cartVersionRef = useRef(0);
+  cartItemsRef.current = cartItems;
+  wishlistRef.current = wishlist;
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
 
   const [compareIds, setCompareIds] = useState<number[]>(() => readJsonArray('kartx-compare'));
@@ -141,10 +224,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     readJsonArray('kartx-recent'),
   );
   const [currency, setCurrency] = useState<CurrencyCode>(() =>
-    localStorage.getItem('kartx-currency') === 'USD' ? 'USD' : 'INR',
+    safeGetStorage('kartx-currency') === 'USD' ? 'USD' : 'INR',
   );
   const [darkMode, setDarkMode] = useState<boolean>(
-    () => localStorage.getItem('kartx-theme') === 'dark',
+    () => safeGetStorage('kartx-theme') === 'dark',
   );
 
   const [razorpayConfigured, setRazorpayConfigured] = useState(false);
@@ -154,14 +237,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     discountAmount: number;
   } | null>(null);
   const [guestMode, setGuestMode] = useState<boolean>(
-    () => localStorage.getItem('kartx-guest') === 'true',
+    () => safeGetStorage('kartx-guest') === 'true',
   );
   // In-memory only (never persisted to localStorage or sessionStorage)
   const [adminToken, setAdminToken] = useState<string | null>(null);
 
   const continueAsGuest = useCallback(() => {
     setGuestMode(true);
-    localStorage.setItem('kartx-guest', 'true');
+    safeSetStorage('kartx-guest', 'true');
     if (window.location.pathname === '/login') {
       window.history.pushState({}, '', '/about');
       setLocationStr('/about');
@@ -171,7 +254,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const exitGuestMode = useCallback(() => {
     setGuestMode(false);
-    localStorage.removeItem('kartx-guest');
+    safeRemoveStorage('kartx-guest');
   }, []);
 
   const [toast, setToast] = useState<{ msg: string; tone: 'info' | 'success' | 'error' } | null>(
@@ -203,10 +286,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const root = document.documentElement;
     if (darkMode) {
       root.classList.add('dark');
-      localStorage.setItem('kartx-theme', 'dark');
+      safeSetStorage('kartx-theme', 'dark');
     } else {
       root.classList.remove('dark');
-      localStorage.setItem('kartx-theme', 'light');
+      safeSetStorage('kartx-theme', 'light');
     }
   }, [darkMode]);
 
@@ -214,7 +297,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const toggleCurrency = useCallback(() => {
     setCurrency((c) => {
       const next = c === 'INR' ? 'USD' : 'INR';
-      localStorage.setItem('kartx-currency', next);
+      safeSetStorage('kartx-currency', next);
       return next;
     });
   }, []);
@@ -315,40 +398,53 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const applyCartState = useCallback((items: CartItem[], totalAmount?: number, totalCount?: number) => {
+    const computed = computeCartTotals(items);
+    cartItemsRef.current = items;
+    setCartItems(items);
+    setCartTotal(typeof totalAmount === 'number' ? totalAmount : computed.totalAmount);
+    setCartCount(typeof totalCount === 'number' ? totalCount : computed.totalCount);
+    writeLocalCart(items);
+  }, []);
+
   const refreshCart = useCallback(async () => {
     if (!auth.currentUser) {
-      setCartItems([]);
-      setCartTotal(0);
-      setCartCount(0);
       return;
     }
-    setCartLoading(true);
+    const reqVersion = cartVersionRef.current;
     try {
       const res = await authFetch('/api/cart');
-      if (res.ok) {
+      if (res.ok && reqVersion === cartVersionRef.current) {
         const data = await res.json();
-        setCartItems(data.items ?? []);
-        setCartTotal(data.totalAmount ?? 0);
-        setCartCount(data.totalCount ?? 0);
+        const serverItems: CartItem[] = data.items ?? [];
+        if (serverItems.length > 0 || cartItemsRef.current.length === 0) {
+          applyCartState(serverItems, data.totalAmount, data.totalCount);
+        }
       }
+    } catch {
+      // Keep current cart state intact on transient network failure
     } finally {
       setCartLoading(false);
     }
-  }, []);
+  }, [applyCartState]);
 
   const refreshWishlist = useCallback(async () => {
     if (!auth.currentUser) {
-      setWishlist([]);
       return;
     }
     try {
       const res = await authFetch('/api/wishlist');
       if (res.ok) {
         const data = await res.json();
-        setWishlist(data.items ?? []);
+        const serverItems: WishlistItem[] = data.items ?? [];
+        if (serverItems.length > 0 || wishlistRef.current.length === 0) {
+          wishlistRef.current = serverItems;
+          setWishlist(serverItems);
+          writeLocalWishlist(serverItems);
+        }
       }
     } catch {
-      // Ignore
+      // Keep local wishlist intact
     }
   }, []);
 
@@ -383,10 +479,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
       if (!user) {
         setProfile(null);
-        setCartItems([]);
-        setCartTotal(0);
-        setCartCount(0);
-        setWishlist([]);
         setNotifications([]);
         setAppliedCoupon(null);
         return;
@@ -408,6 +500,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
       } catch {
         // Non-blocking
+      }
+
+      // Idempotently sync any local guest cart items to the user's server cart once signed in
+      const pendingLocalCart = cartItemsRef.current;
+      if (pendingLocalCart.length > 0) {
+        await Promise.allSettled(
+          pendingLocalCart.map((item) =>
+            authFetch(`/api/cart/${item.productId}`, {
+              method: 'PUT',
+              body: JSON.stringify({ quantity: item.quantity }),
+            }),
+          ),
+        );
       }
 
       await Promise.all([
@@ -464,86 +569,205 @@ export function AppProvider({ children }: { children: ReactNode }) {
       unsubscribe();
       abortCtrl?.abort();
     };
-  }, [refreshProducts, refreshCart, refreshWishlist, refreshNotifications, showToast]);
+  }, [applyCartState, refreshProducts, refreshCart, refreshWishlist, refreshNotifications, showToast]);
 
   const addToCart = useCallback(
-    async (product: Product, qty = 1) => {
+    async (product: Product, qty = 1): Promise<boolean> => {
       if (product.stock <= 0) {
-        navigate(`/product/${product.id}`);
-        return;
+        showToast(`${product.name} is currently out of stock.`, 'error');
+        return false;
       }
-      if (!auth.currentUser) {
-        showToast('Please sign in to add items and place your order.', 'info');
-        navigate('/login');
-        return;
+      const addQty = Math.max(1, Math.floor(qty));
+      const existingList = cartItemsRef.current;
+      const idx = existingList.findIndex((i) => i.productId === product.id);
+      if (idx >= 0 && existingList[idx].quantity >= product.stock) {
+        showToast(`Maximum available stock (${product.stock}) is already in your bag.`, 'info');
+        return false;
       }
-      const res = await authFetch('/api/cart', {
-        method: 'POST',
-        body: JSON.stringify({ productId: product.id, quantity: qty }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        showToast(data.error ?? 'Could not add item.', 'error');
-        return;
-      }
-      setCartItems(data.items ?? []);
-      setCartTotal(data.totalAmount ?? 0);
-      setCartCount(data.totalCount ?? 0);
+
+      // Instant optimistic update from in-memory ref — works even if localStorage is blocked
+      const nextQty =
+        idx >= 0
+          ? Math.min(product.stock, existingList[idx].quantity + addQty)
+          : Math.min(product.stock, addQty);
+
+      const nextItems: CartItem[] =
+        idx >= 0
+          ? existingList.map((item, i) =>
+              i === idx
+                ? {
+                    ...item,
+                    quantity: nextQty,
+                    price: product.price,
+                    stock: product.stock,
+                    imageUrl: product.imageUrl,
+                    name: product.name,
+                  }
+                : item,
+            )
+          : [
+              ...existingList,
+              {
+                id: Date.now(),
+                productId: product.id,
+                slug: product.slug,
+                quantity: nextQty,
+                name: product.name,
+                price: product.price,
+                originalPrice: product.originalPrice ?? null,
+                imageUrl: product.imageUrl,
+                stock: product.stock,
+                category: product.category,
+              },
+            ];
+
+      const reqVersion = ++cartVersionRef.current;
+      applyCartState(nextItems);
       showToast(`Added ${product.name} to bag`, 'success');
+
+      // Idempotent background sync when signed in (never blocks UI or overwrites newer clicks)
+      if (auth.currentUser) {
+        void (async () => {
+          try {
+            const res = await authFetch(`/api/cart/${product.id}`, {
+              method: 'PUT',
+              body: JSON.stringify({ quantity: nextQty }),
+            });
+            const data = await res.json();
+            if (reqVersion !== cartVersionRef.current) return;
+            if (res.ok && Array.isArray(data.items)) {
+              applyCartState(data.items, data.totalAmount, data.totalCount);
+            } else if (res.status === 409) {
+              showToast(data.error ?? 'Insufficient stock.', 'error');
+              void refreshCart();
+            }
+          } catch {
+            // Keep optimistic cart intact
+          }
+        })();
+      }
+      return true;
     },
-    [navigate, showToast],
+    [applyCartState, refreshCart, showToast],
   );
 
   const updateCartQty = useCallback(
     async (productId: number, qty: number) => {
-      const res = await authFetch(`/api/cart/${productId}`, {
-        method: 'PUT',
-        body: JSON.stringify({ quantity: qty }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        showToast(data.error ?? 'Could not update quantity.', 'error');
-        return;
+      const existingList = cartItemsRef.current;
+      const target = existingList.find((i) => i.productId === productId);
+      if (!target) return;
+
+      const clamped = qty <= 0 ? 0 : Math.min(target.stock || 50, qty);
+      const nextItems =
+        clamped <= 0
+          ? existingList.filter((i) => i.productId !== productId)
+          : existingList.map((i) => (i.productId === productId ? { ...i, quantity: clamped } : i));
+
+      if (clamped <= 0) {
+        showToast('Removed item from bag', 'info');
       }
-      setCartItems(data.items ?? []);
-      setCartTotal(data.totalAmount ?? 0);
-      setCartCount(data.totalCount ?? 0);
+      const reqVersion = ++cartVersionRef.current;
+      applyCartState(nextItems);
+
+      if (auth.currentUser) {
+        void (async () => {
+          try {
+            const res = await authFetch(`/api/cart/${productId}`, {
+              method: 'PUT',
+              body: JSON.stringify({ quantity: clamped }),
+            });
+            const data = await res.json();
+            if (reqVersion !== cartVersionRef.current) return;
+            if (res.ok && Array.isArray(data.items)) {
+              applyCartState(data.items, data.totalAmount, data.totalCount);
+            }
+          } catch {
+            // Keep optimistic update
+          }
+        })();
+      }
     },
-    [showToast],
+    [applyCartState, showToast],
   );
 
   const removeCartItem = useCallback(
     async (productId: number) => {
-      const res = await authFetch(`/api/cart/${productId}`, { method: 'DELETE' });
-      const data = await res.json();
-      if (res.ok) {
-        setCartItems(data.items ?? []);
-        setCartTotal(data.totalAmount ?? 0);
-        setCartCount(data.totalCount ?? 0);
-        showToast('Removed item from bag', 'info');
+      const nextItems = cartItemsRef.current.filter((i) => i.productId !== productId);
+      const reqVersion = ++cartVersionRef.current;
+      applyCartState(nextItems);
+      showToast('Removed item from bag', 'info');
+
+      if (auth.currentUser) {
+        void (async () => {
+          try {
+            const res = await authFetch(`/api/cart/${productId}`, { method: 'DELETE' });
+            const data = await res.json();
+            if (reqVersion !== cartVersionRef.current) return;
+            if (res.ok && Array.isArray(data.items)) {
+              applyCartState(data.items, data.totalAmount, data.totalCount);
+            }
+          } catch {
+            // Keep optimistic update
+          }
+        })();
       }
     },
-    [showToast],
+    [applyCartState, showToast],
   );
 
   const toggleWishlist = useCallback(
     async (productId: number) => {
-      if (!auth.currentUser) {
-        showToast('Sign in to save items to your wishlist.', 'info');
-        navigate('/login');
-        return;
+      const current = wishlistRef.current;
+      const exists = current.some((w) => w.productId === productId);
+      let next: WishlistItem[];
+      if (exists) {
+        next = current.filter((w) => w.productId !== productId);
+        wishlistRef.current = next;
+        setWishlist(next);
+        writeLocalWishlist(next);
+        showToast('Removed from wishlist', 'info');
+      } else {
+        const prod = allProducts.find((p) => p.id === productId);
+        const optimisticItem: WishlistItem = {
+          id: Date.now(),
+          productId,
+          savedPrice: prod?.price ?? 0,
+          createdAt: new Date().toISOString(),
+          name: prod?.name ?? 'Saved item',
+          price: prod?.price ?? 0,
+          originalPrice: prod?.originalPrice ?? null,
+          imageUrl: prod?.imageUrl ?? '',
+          stock: prod?.stock ?? 0,
+          category: prod?.category ?? '',
+          rating: prod?.rating ?? 0,
+        };
+        next = [optimisticItem, ...current];
+        wishlistRef.current = next;
+        setWishlist(next);
+        writeLocalWishlist(next);
+        showToast('Saved to wishlist', 'success');
       }
-      const res = await authFetch('/api/wishlist/toggle', {
-        method: 'POST',
-        body: JSON.stringify({ productId }),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        setWishlist(data.items ?? []);
-        showToast(data.saved ? 'Saved to wishlist (price drop alerts on)' : 'Removed from wishlist', 'success');
+
+      if (auth.currentUser) {
+        void (async () => {
+          try {
+            const res = await authFetch('/api/wishlist/toggle', {
+              method: 'POST',
+              body: JSON.stringify({ productId }),
+            });
+            const data = await res.json();
+            if (res.ok && Array.isArray(data.items)) {
+              wishlistRef.current = data.items;
+              setWishlist(data.items);
+              writeLocalWishlist(data.items);
+            }
+          } catch {
+            // Keep optimistic wishlist intact
+          }
+        })();
       }
     },
-    [navigate, showToast],
+    [allProducts, showToast],
   );
 
   const toggleCompare = useCallback(
@@ -559,7 +783,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           next = [...prev, productId];
           showToast('Added to compare list', 'info');
         }
-        localStorage.setItem('kartx-compare', JSON.stringify(next));
+        safeSetStorage('kartx-compare', JSON.stringify(next));
         return next;
       });
     },
@@ -568,13 +792,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const clearCompare = useCallback(() => {
     setCompareIds([]);
-    localStorage.setItem('kartx-compare', '[]');
+    safeSetStorage('kartx-compare', '[]');
   }, []);
 
   const recordViewed = useCallback((productId: number) => {
     setRecentlyViewed((prev) => {
       const next = [productId, ...prev.filter((id) => id !== productId)].slice(0, 6);
-      localStorage.setItem('kartx-recent', JSON.stringify(next));
+      safeSetStorage('kartx-recent', JSON.stringify(next));
       return next;
     });
   }, []);

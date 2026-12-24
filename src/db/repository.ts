@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { and, asc, desc, eq, ilike, lte, or, sql, gte } from 'drizzle-orm';
-import { db } from './index.ts';
+import { db, isDbConfigured } from './index.ts';
+import { memoryStore } from './memory-store.ts';
 import {
   addresses,
   adminAlerts,
@@ -67,7 +68,38 @@ export function generateTrackingId(): string {
   return `KRT-${part}`;
 }
 
+let runtimeSchemaPromise: Promise<void> | null = null;
+
+
+export async function ensureRuntimeSchema(): Promise<void> {
+  if (!isDbConfigured) return memoryStore.ensureRuntimeSchema();
+  if (!runtimeSchemaPromise) {
+    runtimeSchemaPromise = (async () => {
+      try {
+        await db.execute(sql`
+          ALTER TABLE IF EXISTS call_recordings
+          ADD COLUMN IF NOT EXISTS transcript_keywords text DEFAULT ''
+        `);
+        await db.execute(sql`
+          CREATE TABLE IF NOT EXISTS app_settings (
+            key text PRIMARY KEY,
+            value text NOT NULL,
+            updated_at timestamp DEFAULT now() NOT NULL
+          )
+        `);
+      } catch (err) {
+        runtimeSchemaPromise = null;
+        console.error('Runtime schema check skipped:', err);
+      }
+    })();
+  }
+  return runtimeSchemaPromise;
+}
+
+
 export async function ensureCatalogSeeded(): Promise<void> {
+  if (!isDbConfigured) return memoryStore.ensureCatalogSeeded();
+  await ensureRuntimeSchema();
   if (!seedPromise) {
     seedPromise = (async () => {
       try {
@@ -106,6 +138,7 @@ export async function ensureCatalogSeeded(): Promise<void> {
   await seedPromise;
 }
 
+
 export async function createNotification(params: {
   userUid: string;
   title: string;
@@ -113,6 +146,7 @@ export async function createNotification(params: {
   type?: string;
   link?: string | null;
 }) {
+  if (!isDbConfigured) return memoryStore.createNotification(params);
   try {
     const [note] = await db
       .insert(notifications)
@@ -132,6 +166,7 @@ export async function createNotification(params: {
   }
 }
 
+
 export async function upsertUserProfile(params: {
   uid: string;
   email: string;
@@ -141,6 +176,7 @@ export async function upsertUserProfile(params: {
   address?: string | null;
   referredByCode?: string | null;
 }) {
+  if (!isDbConfigured) return memoryStore.upsertUserProfile(params);
   try {
     const cleanEmail = params.email.trim();
     const cleanPhone = params.phone?.trim() || null;
@@ -255,7 +291,9 @@ export async function upsertUserProfile(params: {
   }
 }
 
+
 export async function getUserByUid(uid: string) {
+  if (!isDbConfigured) return memoryStore.getUserByUid(uid);
   try {
     const rows = await db.select().from(users).where(eq(users.uid, uid)).limit(1);
     return rows[0] ?? null;
@@ -264,6 +302,7 @@ export async function getUserByUid(uid: string) {
     throw new Error('Database query failed. Please try again later.', { cause: error });
   }
 }
+
 
 export async function updateUserProfile(
   uid: string,
@@ -274,6 +313,7 @@ export async function updateUserProfile(
     address?: string | null;
   },
 ) {
+  if (!isDbConfigured) return memoryStore.updateUserProfile(uid, fields);
   try {
     const [updated] = await db
       .update(users)
@@ -293,7 +333,9 @@ export async function updateUserProfile(
 }
 
 // Categories
+
 export async function listCategories() {
+  if (!isDbConfigured) return memoryStore.listCategories();
   await ensureCatalogSeeded();
   try {
     return await db.select().from(categories).orderBy(categories.id);
@@ -304,6 +346,7 @@ export async function listCategories() {
 }
 
 // Products
+
 export async function listProducts(filters?: {
   search?: string;
   category?: string;
@@ -312,6 +355,7 @@ export async function listProducts(filters?: {
   sort?: string;
   inStockOnly?: boolean;
 }) {
+  if (!isDbConfigured) return memoryStore.listProducts(filters);
   await ensureCatalogSeeded();
   try {
     const conditions = [];
@@ -368,7 +412,9 @@ export async function listProducts(filters?: {
   }
 }
 
+
 export async function getProductById(id: number) {
+  if (!isDbConfigured) return memoryStore.getProductById(id);
   await ensureCatalogSeeded();
   try {
     const rows = await db.select().from(products).where(eq(products.id, id)).limit(1);
@@ -380,7 +426,9 @@ export async function getProductById(id: number) {
 }
 
 // Cart
+
 export async function getCartForUser(userUid: string) {
+  if (!isDbConfigured) return memoryStore.getCartForUser(userUid);
   try {
     return await db
       .select({
@@ -405,12 +453,14 @@ export async function getCartForUser(userUid: string) {
   }
 }
 
+
 export async function setCartItemQuantity(params: {
   userUid: string;
   productId: number;
   quantity: number;
   mode: 'set' | 'increment';
 }) {
+  if (!isDbConfigured) return memoryStore.setCartItemQuantity(params);
   try {
     const [product] = await db
       .select()
@@ -469,7 +519,9 @@ export async function setCartItemQuantity(params: {
   }
 }
 
+
 export async function removeCartItem(userUid: string, productId: number) {
+  if (!isDbConfigured) return memoryStore.removeCartItem(userUid, productId);
   try {
     await db
       .delete(cartItems)
@@ -482,7 +534,9 @@ export async function removeCartItem(userUid: string, productId: number) {
 }
 
 // Wishlist
+
 export async function getWishlistForUser(userUid: string) {
+  if (!isDbConfigured) return memoryStore.getWishlistForUser(userUid);
   try {
     return await db
       .select({
@@ -508,7 +562,9 @@ export async function getWishlistForUser(userUid: string) {
   }
 }
 
+
 export async function toggleWishlistItem(userUid: string, productId: number) {
+  if (!isDbConfigured) return memoryStore.toggleWishlistItem(userUid, productId);
   try {
     const [product] = await db.select().from(products).where(eq(products.id, productId)).limit(1);
     if (!product) throw new Error('PRODUCT_NOT_FOUND');
@@ -538,7 +594,9 @@ export async function toggleWishlistItem(userUid: string, productId: number) {
 }
 
 // Addresses
+
 export async function listAddressesForUser(userUid: string) {
+  if (!isDbConfigured) return memoryStore.listAddressesForUser(userUid);
   try {
     return await db
       .select()
@@ -550,6 +608,7 @@ export async function listAddressesForUser(userUid: string) {
     throw new Error('Unable to load saved addresses.', { cause: error });
   }
 }
+
 
 export async function createAddress(
   userUid: string,
@@ -566,6 +625,7 @@ export async function createAddress(
     isDefault?: boolean;
   },
 ) {
+  if (!isDbConfigured) return memoryStore.createAddress(userUid, data);
   try {
     if (data.isDefault) {
       await db.update(addresses).set({ isDefault: false }).where(eq(addresses.userUid, userUid));
@@ -593,6 +653,7 @@ export async function createAddress(
   }
 }
 
+
 export async function updateAddress(
   userUid: string,
   id: number,
@@ -609,6 +670,7 @@ export async function updateAddress(
     isDefault?: boolean;
   },
 ) {
+  if (!isDbConfigured) return memoryStore.updateAddress(userUid, id, data);
   try {
     if (data.isDefault) {
       await db.update(addresses).set({ isDefault: false }).where(eq(addresses.userUid, userUid));
@@ -625,7 +687,9 @@ export async function updateAddress(
   }
 }
 
+
 export async function deleteAddress(userUid: string, id: number) {
+  if (!isDbConfigured) return memoryStore.deleteAddress(userUid, id);
   try {
     await db.delete(addresses).where(and(eq(addresses.id, id), eq(addresses.userUid, userUid)));
   } catch (error) {
@@ -635,7 +699,9 @@ export async function deleteAddress(userUid: string, id: number) {
 }
 
 // Coupons
+
 export async function listActiveCoupons() {
+  if (!isDbConfigured) return memoryStore.listActiveCoupons();
   await ensureCatalogSeeded();
   try {
     return await db
@@ -649,7 +715,9 @@ export async function listActiveCoupons() {
   }
 }
 
+
 export async function validateCouponCode(code: string, subtotal: number) {
+  if (!isDbConfigured) return memoryStore.validateCouponCode(code, subtotal);
   await ensureCatalogSeeded();
   try {
     const cleanCode = code.trim().toUpperCase();
@@ -680,7 +748,9 @@ export async function validateCouponCode(code: string, subtotal: number) {
 }
 
 // Reviews
+
 export async function listReviewsForProduct(productId: number) {
+  if (!isDbConfigured) return memoryStore.listReviewsForProduct(productId);
   try {
     return await db
       .select()
@@ -693,7 +763,9 @@ export async function listReviewsForProduct(productId: number) {
   }
 }
 
+
 export async function listRecentReviews() {
+  if (!isDbConfigured) return memoryStore.listRecentReviews();
   try {
     return await db
       .select({
@@ -732,6 +804,7 @@ async function recomputeProductRating(productId: number) {
   return { rating: nextRating, reviewCount: all.length };
 }
 
+
 export async function logMessage(entry: {
   userUid?: string | null;
   channel: string;
@@ -739,6 +812,7 @@ export async function logMessage(entry: {
   content: string;
   status: string;
 }) {
+  if (!isDbConfigured) return memoryStore.logMessage(entry);
   try {
     const [saved] = await db
       .insert(messageLogs)
@@ -757,7 +831,9 @@ export async function logMessage(entry: {
   }
 }
 
+
 export async function recordCommsResults(userUid: string | null, results: CommsResult[]) {
+  if (!isDbConfigured) return memoryStore.recordCommsResults(userUid, results);
   await Promise.all(
     results.map((r) =>
       logMessage({
@@ -771,11 +847,13 @@ export async function recordCommsResults(userUid: string | null, results: CommsR
   );
 }
 
+
 export async function createAdminAlert(params: {
   type: 'review' | 'order' | 'ticket' | 'call';
   referenceId: number;
   message: string;
 }) {
+  if (!isDbConfigured) return memoryStore.createAdminAlert(params);
   try {
     const [alert] = await db.insert(adminAlerts).values(params).returning();
     emitAdminAlert('admin_alert', alert);
@@ -786,7 +864,9 @@ export async function createAdminAlert(params: {
   }
 }
 
+
 export async function markAdminAlertRead(alertId: number) {
+  if (!isDbConfigured) return memoryStore.markAdminAlertRead(alertId);
   const [updated] = await db
     .update(adminAlerts)
     .set({ read: true })
@@ -795,9 +875,12 @@ export async function markAdminAlertRead(alertId: number) {
   return updated ?? null;
 }
 
+
 export async function markAllAdminAlertsRead() {
+  if (!isDbConfigured) return memoryStore.markAllAdminAlertsRead();
   await db.update(adminAlerts).set({ read: true }).where(eq(adminAlerts.read, false));
 }
+
 
 export async function notifyOrderConfirmed(order: {
   id: number;
@@ -807,6 +890,7 @@ export async function notifyOrderConfirmed(order: {
   items: OrderItemSnapshot[];
   shippingAddress: ShippingAddress;
 }) {
+  if (!isDbConfigured) return memoryStore.notifyOrderConfirmed(order);
   const [user] = await db.select().from(users).where(eq(users.uid, order.userUid)).limit(1);
   const appUrl = process.env['APP_URL'] || '';
   const trackLink = order.trackingId ? `${appUrl}/track/${order.trackingId}` : `${appUrl}/orders`;
@@ -845,6 +929,7 @@ export async function notifyOrderConfirmed(order: {
   return results;
 }
 
+
 export async function addReview(params: {
   productId: number;
   userUid: string;
@@ -853,6 +938,7 @@ export async function addReview(params: {
   rating: number;
   comment: string;
 }) {
+  if (!isDbConfigured) return memoryStore.addReview(params);
   try {
     // Prevent duplicate review spam: one review per user per product
     const existing = await db
@@ -915,12 +1001,14 @@ export async function addReview(params: {
   }
 }
 
+
 export async function updateReview(params: {
   reviewId: number;
   userUid: string;
   rating: number;
   comment: string;
 }) {
+  if (!isDbConfigured) return memoryStore.updateReview(params);
   try {
     const [updated] = await db
       .update(reviews)
@@ -942,7 +1030,9 @@ export async function updateReview(params: {
   }
 }
 
+
 export async function deleteReview(reviewId: number, userUid: string, isAdmin = false) {
+  if (!isDbConfigured) return memoryStore.deleteReview(reviewId, userUid, isAdmin);
   try {
     const whereClause = isAdmin
       ? eq(reviews.id, reviewId)
@@ -960,7 +1050,9 @@ export async function deleteReview(reviewId: number, userUid: string, isAdmin = 
 }
 
 // Product Q&A
+
 export async function listQuestionsForProduct(productId: number) {
+  if (!isDbConfigured) return memoryStore.listQuestionsForProduct(productId);
   try {
     return await db
       .select()
@@ -973,12 +1065,14 @@ export async function listQuestionsForProduct(productId: number) {
   }
 }
 
+
 export async function askProductQuestion(params: {
   productId: number;
   userUid: string;
   userName: string;
   question: string;
 }) {
+  if (!isDbConfigured) return memoryStore.askProductQuestion(params);
   try {
     const [created] = await db.insert(productQuestions).values(params).returning();
     return created;
@@ -988,7 +1082,9 @@ export async function askProductQuestion(params: {
   }
 }
 
+
 export async function answerProductQuestion(questionId: number, answer: string) {
+  if (!isDbConfigured) return memoryStore.answerProductQuestion(questionId, answer);
   try {
     const [updated] = await db
       .update(productQuestions)
@@ -1003,7 +1099,9 @@ export async function answerProductQuestion(questionId: number, answer: string) 
 }
 
 // Stock Alerts
+
 export async function subscribeStockAlert(userUid: string, productId: number, email: string) {
+  if (!isDbConfigured) return memoryStore.subscribeStockAlert(userUid, productId, email);
   try {
     const [created] = await db
       .insert(stockAlerts)
@@ -1021,7 +1119,9 @@ export async function subscribeStockAlert(userUid: string, productId: number, em
 }
 
 // Notifications
+
 export async function listNotificationsForUser(userUid: string) {
+  if (!isDbConfigured) return memoryStore.listNotificationsForUser(userUid);
   try {
     return await db
       .select()
@@ -1035,7 +1135,9 @@ export async function listNotificationsForUser(userUid: string) {
   }
 }
 
+
 export async function markNotificationRead(userUid: string, id: number) {
+  if (!isDbConfigured) return memoryStore.markNotificationRead(userUid, id);
   try {
     const [updated] = await db
       .update(notifications)
@@ -1049,7 +1151,9 @@ export async function markNotificationRead(userUid: string, id: number) {
   }
 }
 
+
 export async function markAllNotificationsRead(userUid: string) {
+  if (!isDbConfigured) return memoryStore.markAllNotificationsRead(userUid);
   try {
     await db
       .update(notifications)
@@ -1062,6 +1166,7 @@ export async function markAllNotificationsRead(userUid: string) {
 }
 
 // Orders & Tracking
+
 export async function createPendingOrder(params: {
   userUid: string;
   items: OrderItemSnapshot[];
@@ -1078,6 +1183,7 @@ export async function createPendingOrder(params: {
   razorpayOrderId: string;
   paymentMode: 'razorpay' | 'demo';
 }) {
+  if (!isDbConfigured) return memoryStore.createPendingOrder(params);
   try {
     const trackingId = generateTrackingId();
     const loyaltyPointsEarned = Math.max(10, Math.floor(params.totalAmount / 100) * 2);
@@ -1127,7 +1233,9 @@ export async function createPendingOrder(params: {
   }
 }
 
+
 export async function getOrderForUserById(userUid: string, orderId: number) {
+  if (!isDbConfigured) return memoryStore.getOrderForUserById(userUid, orderId);
   try {
     const [order] = await db
       .select()
@@ -1141,7 +1249,9 @@ export async function getOrderForUserById(userUid: string, orderId: number) {
   }
 }
 
+
 export async function listOrdersForUser(userUid: string) {
+  if (!isDbConfigured) return memoryStore.listOrdersForUser(userUid);
   try {
     return await db
       .select()
@@ -1154,12 +1264,14 @@ export async function listOrdersForUser(userUid: string) {
   }
 }
 
+
 export async function markOrderPaidAtomic(params: {
   userUid: string;
   orderId: number;
   razorpayPaymentId: string;
   razorpaySignature: string;
 }) {
+  if (!isDbConfigured) return memoryStore.markOrderPaidAtomic(params);
   try {
     const result = await db.transaction(async (tx) => {
       const [order] = await tx
@@ -1227,11 +1339,13 @@ export async function markOrderPaidAtomic(params: {
   }
 }
 
+
 export async function updatePendingOrderStatus(params: {
   userUid: string;
   orderId: number;
   status: 'failed' | 'cancelled';
 }) {
+  if (!isDbConfigured) return memoryStore.updatePendingOrderStatus(params);
   try {
     const [updated] = await db
       .update(orders)
@@ -1251,7 +1365,9 @@ export async function updatePendingOrderStatus(params: {
   }
 }
 
+
 export async function getTrackingByTrackingId(trackingId: string, userUid: string, isAdmin: boolean) {
+  if (!isDbConfigured) return memoryStore.getTrackingByTrackingId(trackingId, userUid, isAdmin);
   try {
     const clean = trackingId.trim().toUpperCase();
     const [order] = await db.select().from(orders).where(eq(orders.trackingId, clean)).limit(1);
@@ -1272,6 +1388,7 @@ export async function getTrackingByTrackingId(trackingId: string, userUid: strin
   }
 }
 
+
 export async function appendTrackingEvent(params: {
   orderId: number;
   status: string;
@@ -1280,6 +1397,7 @@ export async function appendTrackingEvent(params: {
   note: string;
   etaMinutes?: number;
 }) {
+  if (!isDbConfigured) return memoryStore.appendTrackingEvent(params);
   try {
     const [order] = await db.select().from(orders).where(eq(orders.id, params.orderId)).limit(1);
     if (!order) return null;
@@ -1358,12 +1476,14 @@ export async function appendTrackingEvent(params: {
 }
 
 // Help Center Tickets + Call Recordings + Push Subscriptions
+
 export async function createHelpTicket(params: {
   userUid: string;
   subject: string;
   message: string;
   userEmail?: string;
 }) {
+  if (!isDbConfigured) return memoryStore.createHelpTicket(params);
   const [ticket] = await db
     .insert(helpTickets)
     .values({
@@ -1407,7 +1527,9 @@ export async function createHelpTicket(params: {
   return ticket;
 }
 
+
 export async function listHelpTicketsForUser(userUid: string) {
+  if (!isDbConfigured) return memoryStore.listHelpTicketsForUser(userUid);
   return db
     .select()
     .from(helpTickets)
@@ -1415,7 +1537,10 @@ export async function listHelpTicketsForUser(userUid: string) {
     .orderBy(desc(helpTickets.createdAt));
 }
 
+
 export async function getStoredAdminPasswordHash(): Promise<{ salt: string; hashHex: string } | null> {
+  if (!isDbConfigured) return memoryStore.getStoredAdminPasswordHash();
+  await ensureRuntimeSchema();
   const [row] = await db
     .select()
     .from(appSettings)
@@ -1427,7 +1552,10 @@ export async function getStoredAdminPasswordHash(): Promise<{ salt: string; hash
   return { salt, hashHex };
 }
 
+
 export async function setStoredAdminPasswordHash(salt: string, hashHex: string): Promise<void> {
+  if (!isDbConfigured) return memoryStore.setStoredAdminPasswordHash(salt, hashHex);
+  await ensureRuntimeSchema();
   const value = `${salt}:${hashHex}`;
   await db
     .insert(appSettings)
@@ -1438,6 +1566,7 @@ export async function setStoredAdminPasswordHash(salt: string, hashHex: string):
     });
 }
 
+
 export async function saveCallRecording(params: {
   userUid: string;
   ticketId?: number | null;
@@ -1447,6 +1576,8 @@ export async function saveCallRecording(params: {
   transcriptKeywords?: string;
   recordingUrlOverride?: string | null;
 }) {
+  if (!isDbConfigured) return memoryStore.saveCallRecording(params);
+  await ensureRuntimeSchema();
   const [created] = await db
     .insert(callRecordings)
     .values({
@@ -1478,6 +1609,7 @@ export async function saveCallRecording(params: {
   return updated;
 }
 
+
 export async function completeSupportCall(params: {
   userUid: string;
   userName?: string;
@@ -1491,6 +1623,8 @@ export async function completeSupportCall(params: {
   audioData?: string | null;
   recordingUrlOverride?: string | null;
 }) {
+  if (!isDbConfigured) return memoryStore.completeSupportCall(params);
+  await ensureRuntimeSchema();
   const cleanIssue = params.detectedIssue.trim().slice(0, 120) || 'General Support';
   const cleanKeywords = params.transcriptKeywords.trim().slice(0, 300) || cleanIssue;
   const ticketBody = [
@@ -1574,7 +1708,10 @@ export async function completeSupportCall(params: {
   return { ticket, recording, alert, summary: params.summaryText };
 }
 
+
 export async function listCallRecordingsForUser(userUid: string) {
+  if (!isDbConfigured) return memoryStore.listCallRecordingsForUser(userUid);
+  await ensureRuntimeSchema();
   return db
     .select({
       id: callRecordings.id,
@@ -1591,21 +1728,28 @@ export async function listCallRecordingsForUser(userUid: string) {
     .orderBy(desc(callRecordings.createdAt));
 }
 
+
 export async function getCallRecordingById(id: number) {
+  if (!isDbConfigured) return memoryStore.getCallRecordingById(id);
+  await ensureRuntimeSchema();
   const [row] = await db.select().from(callRecordings).where(eq(callRecordings.id, id)).limit(1);
   return row ?? null;
 }
+
 
 export async function savePushSubscription(params: {
   userUid: string;
   endpoint: string;
   keys: Record<string, string>;
 }) {
+  if (!isDbConfigured) return memoryStore.savePushSubscription(params);
   const [saved] = await db.insert(pushSubscriptions).values(params).returning();
   return saved;
 }
 
+
 export async function cleanupOldNotifications() {
+  if (!isDbConfigured) return memoryStore.cleanupOldNotifications();
   try {
     const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
     await db.delete(notifications).where(lte(notifications.createdAt, cutoff));
@@ -1614,12 +1758,14 @@ export async function cleanupOldNotifications() {
   }
 }
 
+
 export async function saveContactMessage(params: {
   name: string;
   email: string;
   subject: string;
   message: string;
 }) {
+  if (!isDbConfigured) return memoryStore.saveContactMessage(params);
   try {
     const [created] = await db.insert(contactMessages).values(params).returning();
     return created;
@@ -1630,7 +1776,9 @@ export async function saveContactMessage(params: {
 }
 
 // Admin operations
+
 export async function getAdminAnalytics() {
+  if (!isDbConfigured) return memoryStore.getAdminAnalytics();
   try {
     const [
       allOrders,
@@ -1775,6 +1923,7 @@ export async function getAdminAnalytics() {
   }
 }
 
+
 export async function adminCreateProduct(data: {
   name: string;
   description: string;
@@ -1786,6 +1935,7 @@ export async function adminCreateProduct(data: {
   specs?: string;
   isFeatured?: boolean;
 }) {
+  if (!isDbConfigured) return memoryStore.adminCreateProduct(data);
   try {
     const slug = `${data.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-${crypto
       .randomBytes(2)
@@ -1812,6 +1962,7 @@ export async function adminCreateProduct(data: {
   }
 }
 
+
 export async function adminUpdateProduct(
   id: number,
   data: {
@@ -1825,6 +1976,7 @@ export async function adminUpdateProduct(
     specs?: string;
   },
 ) {
+  if (!isDbConfigured) return memoryStore.adminUpdateProduct(id, data);
   try {
     const [existing] = await db.select().from(products).where(eq(products.id, id)).limit(1);
     if (!existing) return null;
@@ -1897,7 +2049,9 @@ export async function adminUpdateProduct(
   }
 }
 
+
 export async function adminDeleteProduct(id: number) {
+  if (!isDbConfigured) return memoryStore.adminDeleteProduct(id);
   try {
     await db.delete(products).where(eq(products.id, id));
   } catch (error) {
@@ -1906,22 +2060,28 @@ export async function adminDeleteProduct(id: number) {
   }
 }
 
+
 export async function listSitePages() {
+  if (!isDbConfigured) return memoryStore.listSitePages();
   await ensureCatalogSeeded();
   return db.select().from(sitePages).orderBy(asc(sitePages.id));
 }
 
+
 export async function getSitePageBySlug(slug: string) {
+  if (!isDbConfigured) return memoryStore.getSitePageBySlug(slug);
   await ensureCatalogSeeded();
   const [page] = await db.select().from(sitePages).where(eq(sitePages.slug, slug)).limit(1);
   return page ?? null;
 }
+
 
 export async function upsertSitePage(data: {
   slug: string;
   title: string;
   contentHtml: string;
 }) {
+  if (!isDbConfigured) return memoryStore.upsertSitePage(data);
   await ensureCatalogSeeded();
   const now = new Date();
   const [existing] = await db
