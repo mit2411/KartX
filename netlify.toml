@@ -1,0 +1,37 @@
+[build]
+  command = "npm run build"
+  publish = "dist"
+  functions = "netlify/functions"
+
+[functions]
+  node_bundler = "esbuild"
+
+[[redirects]]
+  from = "/api/payments/create-order"
+  to = "/.netlify/functions/create-razorpay-order"
+  status = 200
+
+[[redirects]]
+  from = "/api/payments/verify"
+  to = "/.netlify/functions/verify-razorpay-payment"
+  status = 200
+
+[[redirects]]
+  from = "/api/admin/*"
+  to = "/.netlify/functions/admin-data"
+  status = 200
+
+[[redirects]]
+  from = "/api/notify/order"
+  to = "/.netlify/functions/notify-order"
+  status = 200
+
+[[redirects]]
+  from = "/api/review-alert"
+  to = "/.netlify/functions/review-alert"
+  status = 200
+
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

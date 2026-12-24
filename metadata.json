@@ -1,0 +1,6 @@
+{
+  "name": "Kora Goods",
+  "description": "Curated desk hardware, audio, carry, and lighting essentials with Firebase authentication, PostgreSQL persistence, and Razorpay checkout.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

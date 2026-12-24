@@ -1,0 +1,1792 @@
+import 'dotenv/config';
+import crypto from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import express, { type NextFunction, type Request, type Response } from 'express';
+import rateLimit from 'express-rate-limit';
+import Razorpay from 'razorpay';
+import { z } from 'zod';
+import {
+  addReview,
+  adminCreateProduct,
+  adminDeleteProduct,
+  adminUpdateProduct,
+  answerProductQuestion,
+  appendTrackingEvent,
+  askProductQuestion,
+  cleanupOldNotifications,
+  createAddress,
+  createHelpTicket,
+  createPendingOrder,
+  deleteAddress,
+  deleteReview,
+  getAdminAnalytics,
+  getCallRecordingById,
+  getCartForUser,
+  getOrderForUserById,
+  getProductById,
+  getTrackingByTrackingId,
+  getUserByUid,
+  getWishlistForUser,
+  listActiveCoupons,
+  listAddressesForUser,
+  listCallRecordingsForUser,
+  listCategories,
+  listHelpTicketsForUser,
+  listNotificationsForUser,
+  listOrdersForUser,
+  listProducts,
+  listQuestionsForProduct,
+  listRecentReviews,
+  listReviewsForProduct,
+  markAdminAlertRead,
+  markAllAdminAlertsRead,
+  markAllNotificationsRead,
+  markNotificationRead,
+  markOrderPaidAtomic,
+  notifyOrderConfirmed,
+  removeCartItem,
+  saveCallRecording,
+  saveContactMessage,
+  savePushSubscription,
+  setCartItemQuantity,
+  subscribeStockAlert,
+  toggleWishlistItem,
+  updateAddress,
+  updatePendingOrderStatus,
+  updateReview,
+  updateUserProfile,
+  upsertUserProfile,
+  validateCouponCode,
+} from './src/db/repository.ts';
+import { DELIVERY_STEPS } from './src/db/seed-data.ts';
+import {
+  subscribeAdminAlertStream,
+  subscribeOrderStream,
+  subscribeProductReviewStream,
+  subscribeUserStream,
+} from './src/lib/realtime.ts';
+import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env['PORT'] || 3000);
+const isProduction = process.env['NODE_ENV'] === 'production';
+
+// Ephemeral HMAC key used only when Razorpay env secrets are not yet configured.
+const demoHmacSecret = crypto.randomBytes(32).toString('hex');
+
+const GIFT_WRAP_FEE = 99;
+
+function getRazorpayCredentials() {
+  const keyId = process.env['RAZORPAY_KEY_ID']?.trim();
+  const keySecret = process.env['RAZORPAY_KEY_SECRET']?.trim();
+  if (keyId && keySecret) return { keyId, keySecret };
+  return null;
+}
+
+function createHmacSignature(orderId: string, paymentId: string, secret: string): string {
+  return crypto.createHmac('sha256', secret).update(`${orderId}|${paymentId}`).digest('hex');
+}
+
+function verifyHmacSignature(
+  orderId: string,
+  paymentId: string,
+  providedSignature: string,
+  secret: string,
+): boolean {
+  const expected = createHmacSignature(orderId, paymentId, secret);
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(providedSignature, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function parsePositiveId(raw: string | undefined): number | null {
+  if (!raw || !/^\d+$/.test(raw)) return null;
+  const num = Number(raw);
+  return Number.isSafeInteger(num) && num > 0 ? num : null;
+}
+
+// In-memory admin passcode claim & short-lived session tokens (never persisted client-side)
+let claimedAdminHash: { salt: string; hashHex: string } | null = null;
+const adminSessions = new Map<string, number>(); // token -> expiresAtMs
+const ADMIN_SESSION_TTL_MS = 4 * 60 * 60 * 1000;
+
+function getEnvAdminPassword(): string | null {
+  const pw = process.env['ADMIN_PASSWORD']?.trim();
+  return pw && pw.length > 0 ? pw : null;
+}
+
+function hashPasscode(passcode: string, saltHex?: string): { salt: string; hashHex: string } {
+  const salt = saltHex ?? crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(passcode, salt, 64).toString('hex');
+  return { salt, hashHex: derived };
+}
+
+function timingSafeEqualsStr(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function issueAdminToken(): string {
+  const token = crypto.randomBytes(32).toString('hex');
+  adminSessions.set(token, Date.now() + ADMIN_SESSION_TTL_MS);
+  return token;
+}
+
+function isValidAdminToken(req: Request): boolean {
+  const raw = req.headers['x-admin-token'];
+  if (typeof raw !== 'string' || raw.length < 32) return false;
+  const exp = adminSessions.get(raw);
+  if (!exp) return false;
+  if (Date.now() > exp) {
+    adminSessions.delete(raw);
+    return false;
+  }
+  return true;
+}
+
+const requireAdminAccess = (req: AuthRequest, res: Response, next: NextFunction) => {
+  if (isValidAdminToken(req)) {
+    next();
+    return;
+  }
+  requireAuth(req, res, async () => {
+    if (!req.user) {
+      res.status(401).json({ error: 'Admin authentication required.' });
+      return;
+    }
+    try {
+      const dbUser = await getUserByUid(req.user.uid);
+      if (!dbUser || dbUser.role !== 'admin') {
+        res.status(403).json({ error: 'Admin access required.' });
+        return;
+      }
+      next();
+    } catch {
+      res.status(500).json({ error: 'Unable to verify admin access.' });
+    }
+  });
+};
+
+// Validation schemas
+const syncProfileSchema = z.object({
+  displayName: z.string().trim().max(120).optional().nullable(),
+  phone: z.string().trim().max(24).optional().nullable(),
+  email: z.string().trim().email().max(160).optional().nullable(),
+  avatarUrl: z.string().trim().max(500).optional().nullable(),
+  address: z.string().trim().max(400).optional().nullable(),
+  referredByCode: z.string().trim().max(40).optional().nullable(),
+});
+
+const updateProfileSchema = z.object({
+  displayName: z.string().trim().min(1).max(120).optional(),
+  phone: z.string().trim().max(24).optional().nullable(),
+  avatarUrl: z.string().trim().max(500).optional().nullable(),
+  address: z.string().trim().max(400).optional().nullable(),
+});
+
+const cartAddSchema = z.object({
+  productId: z.number().int().positive(),
+  quantity: z.number().int().min(1).max(50).default(1),
+});
+
+const cartSetSchema = z.object({
+  quantity: z.number().int().min(0).max(50),
+});
+
+const addressSchema = z.object({
+  label: z.string().trim().min(1).max(40).default('Home'),
+  fullName: z.string().trim().min(2).max(120),
+  line1: z.string().trim().min(5).max(240),
+  city: z.string().trim().min(2).max(80),
+  state: z.string().trim().min(2).max(80),
+  pincode: z.string().trim().regex(/^\d{6}$/, 'Enter a valid 6-digit PIN code'),
+  phone: z.string().trim().regex(/^[+\d][\d\s-]{8,18}$/, 'Enter a valid phone number'),
+  lat: z.number().min(-90).max(90).optional().nullable(),
+  lng: z.number().min(-180).max(180).optional().nullable(),
+  isDefault: z.boolean().optional(),
+});
+
+const shippingAddressSchema = z.object({
+  fullName: z.string().trim().min(2).max(120),
+  phone: z.string().trim().regex(/^[+\d][\d\s-]{8,18}$/),
+  street: z.string().trim().min(5).max(240),
+  city: z.string().trim().min(2).max(80),
+  state: z.string().trim().min(2).max(80),
+  pincode: z.string().trim().regex(/^\d{6}$/),
+  lat: z.number().min(-90).max(90).optional().nullable(),
+  lng: z.number().min(-180).max(180).optional().nullable(),
+});
+
+const createOrderSchema = z.object({
+  shippingAddress: shippingAddressSchema,
+  couponCode: z.string().trim().max(40).optional().nullable(),
+  giftWrap: z.boolean().optional().default(false),
+  giftMessage: z.string().trim().max(240).optional().nullable(),
+  deliverySlot: z.string().trim().max(80).optional().nullable(),
+  loyaltyPointsToRedeem: z.number().int().min(0).max(5000).optional().default(0),
+});
+
+const verifyPaymentSchema = z.object({
+  orderId: z.number().int().positive(),
+  razorpayOrderId: z.string().trim().min(1).max(120),
+  razorpayPaymentId: z.string().trim().min(1).max(120),
+  razorpaySignature: z.string().trim().min(1).max(256),
+});
+
+const reviewSchema = z.object({
+  rating: z.number().int().min(1).max(5),
+  comment: z.string().trim().min(5).max(1000),
+});
+
+const questionSchema = z.object({
+  question: z.string().trim().min(5).max(500),
+});
+
+const stockAlertSchema = z.object({
+  email: z.string().trim().email().max(160),
+});
+
+const contactSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  email: z.string().trim().email().max(160),
+  subject: z.string().trim().min(3).max(160),
+  message: z.string().trim().min(10).max(2000),
+});
+
+const trackingStepSchema = z.object({
+  status: z.enum(DELIVERY_STEPS),
+  lat: z.number().min(-90).max(90),
+  lng: z.number().min(-180).max(180),
+  note: z.string().trim().min(1).max(300),
+});
+
+const adminProductCreateSchema = z.object({
+  name: z.string().trim().min(2).max(140),
+  description: z.string().trim().min(10).max(1500),
+  price: z.number().int().min(1).max(1000000),
+  originalPrice: z.number().int().min(1).max(1000000).optional().nullable(),
+  imageUrl: z.string().trim().max(500).default('svg:laptop-stand'),
+  stock: z.number().int().min(0).max(100000),
+  category: z.string().trim().min(2).max(60),
+  specs: z.string().trim().max(400).optional(),
+  isFeatured: z.boolean().optional(),
+});
+
+const adminProductUpdateSchema = z.object({
+  name: z.string().trim().min(2).max(140).optional(),
+  price: z.number().int().min(1).max(1000000).optional(),
+  stock: z.number().int().min(0).max(100000).optional(),
+  category: z.string().trim().min(2).max(60).optional(),
+  description: z.string().trim().min(5).max(1500).optional(),
+});
+
+const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+
+app.use((_req: Request, res: Response, next: NextFunction) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+
+app.use(express.json({ limit: '6mb' }));
+
+// Rate limiting on auth, payment, and contact endpoints
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 80,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many authentication requests. Please wait a few minutes.' },
+});
+
+const paymentLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 40,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many payment attempts. Please try again shortly.' },
+});
+
+const contactLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many messages submitted. Please wait before sending another.' },
+});
+
+// Public config
+app.get('/api/config/payments', (_req: Request, res: Response) => {
+  res.json({
+    razorpayConfigured: Boolean(getRazorpayCredentials()),
+    currency: 'INR',
+    giftWrapFee: GIFT_WRAP_FEE,
+  });
+});
+
+// Categories & Products
+app.get('/api/categories', async (_req: Request, res: Response) => {
+  try {
+    const rows = await listCategories();
+    res.json({ categories: rows });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load categories.' });
+  }
+});
+
+app.get('/api/products', async (req: Request, res: Response) => {
+  try {
+    const search = typeof req.query['search'] === 'string' ? req.query['search'] : undefined;
+    const category = typeof req.query['category'] === 'string' ? req.query['category'] : undefined;
+    const sort = typeof req.query['sort'] === 'string' ? req.query['sort'] : undefined;
+    const minPrice = req.query['minPrice'] ? Number(req.query['minPrice']) : undefined;
+    const maxPrice = req.query['maxPrice'] ? Number(req.query['maxPrice']) : undefined;
+    const inStockOnly = req.query['inStock'] === 'true';
+
+    const rows = await listProducts({
+      search,
+      category,
+      sort,
+      minPrice: Number.isFinite(minPrice) ? minPrice : undefined,
+      maxPrice: Number.isFinite(maxPrice) ? maxPrice : undefined,
+      inStockOnly,
+    });
+    res.json({ products: rows });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to load products.' });
+  }
+});
+
+app.get('/api/products/:id', async (req: Request, res: Response) => {
+  const id = parsePositiveId(req.params['id']);
+  if (!id) {
+    res.status(400).json({ error: 'Invalid product ID.' });
+    return;
+  }
+  try {
+    const product = await getProductById(id);
+    if (!product) {
+      res.status(404).json({ error: 'Product not found.' });
+      return;
+    }
+    res.json({ product });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to load product.' });
+  }
+});
+
+// Reviews & Q&A
+app.get('/api/reviews', async (_req: Request, res: Response) => {
+  try {
+    const rows = await listRecentReviews();
+    res.json({ reviews: rows });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to load reviews.' });
+  }
+});
+
+app.get('/api/products/:id/reviews', async (req: Request, res: Response) => {
+  const id = parsePositiveId(req.params['id']);
+  if (!id) {
+    res.status(400).json({ error: 'Invalid product ID.' });
+    return;
+  }
+  try {
+    const rows = await listReviewsForProduct(id);
+    res.json({ reviews: rows });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to load reviews.' });
+  }
+});
+
+app.get('/api/stream/reviews/:productId', (req: Request, res: Response) => {
+  const id = parsePositiveId(req.params['productId']);
+  if (!id) {
+    res.status(400).json({ error: 'Invalid product ID.' });
+    return;
+  }
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+  res.write('event: connected\ndata: {"ok":true}\n\n');
+  const unsubscribe = subscribeProductReviewStream(id, res);
+  const keepAlive = setInterval(() => res.write(': ping\n\n'), 25000);
+  req.on('close', () => {
+    clearInterval(keepAlive);
+    unsubscribe();
+  });
+});
+
+app.post('/api/products/:id/reviews', contactLimiter, requireAuth, async (req: AuthRequest, res: Response) => {
+  const id = parsePositiveId(req.params['id']);
+  if (!id) {
+    res.status(400).json({ error: 'Invalid product ID.' });
+    return;
+  }
+  const parsed = reviewSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid review.' });
+    return;
+  }
+  try {
+    const decoded = req.user!;
+    const dbUser = await upsertUserProfile({
+      uid: decoded.uid,
+      email: decoded.email ?? '',
+      phone: decoded.phone_number ?? null,
+      displayName: decoded.name ?? null,
+      avatarUrl: decoded.picture ?? null,
+    });
+    const result = await addReview({
+      productId: id,
+      userUid: decoded.uid,
+      userName: dbUser.displayName || decoded.email?.split('@')[0] || 'Kartx Shopper',
+      userAvatar: dbUser.avatarUrl ?? decoded.picture ?? null,
+      rating: parsed.data.rating,
+      comment: parsed.data.comment,
+    });
+    res.status(201).json(result);
+  } catch (error) {
+    if (error instanceof Error && error.message === 'DUPLICATE_REVIEW') {
+      res.status(409).json({ error: 'You already reviewed this product. You can edit or delete your review below.' });
+      return;
+    }
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to post review.' });
+  }
+});
+
+app.patch('/api/reviews/:id', contactLimiter, requireAuth, async (req: AuthRequest, res: Response) => {
+  const id = parsePositiveId(req.params['id']);
+  if (!id) {
+    res.status(400).json({ error: 'Invalid review ID.' });
+    return;
+  }
+  const parsed = reviewSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid review.' });
+    return;
+  }
+  try {
+    const result = await updateReview({
+      reviewId: id,
+      userUid: req.user!.uid,
+      rating: parsed.data.rating,
+      comment: parsed.data.comment,
+    });
+    if (!result) {
+      res.status(404).json({ error: 'Review not found or not owned by you.' });
+      return;
+    }
+    res.json(result);
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to update review.' });
+  }
+});
+
+app.delete('/api/reviews/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+  const id = parsePositiveId(req.params['id']);
+  if (!id) {
+    res.status(400).json({ error: 'Invalid review ID.' });
+    return;
+  }
+  try {
+    const dbUser = await getUserByUid(req.user!.uid);
+    const result = await deleteReview(id, req.user!.uid, dbUser?.role === 'admin');
+    if (!result) {
+      res.status(404).json({ error: 'Review not found.' });
+      return;
+    }
+    res.json(result);
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to delete review.' });
+  }
+});
+
+app.get('/api/products/:id/questions', async (req: Request, res: Response) => {
+  const id = parsePositiveId(req.params['id']);
+  if (!id) {
+    res.status(400).json({ error: 'Invalid product ID.' });
+    return;
+  }
+  try {
+    const rows = await listQuestionsForProduct(id);
+    res.json({ questions: rows });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to load Q&A.' });
+  }
+});
+
+app.post('/api/products/:id/questions', requireAuth, async (req: AuthRequest, res: Response) => {
+  const id = parsePositiveId(req.params['id']);
+  if (!id) {
+    res.status(400).json({ error: 'Invalid product ID.' });
+    return;
+  }
+  const parsed = questionSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid question.' });
+    return;
+  }
+  try {
+    const decoded = req.user!;
+    const dbUser = await upsertUserProfile({
+      uid: decoded.uid,
+      email: decoded.email ?? '',
+      phone: decoded.phone_number ?? null,
+      displayName: decoded.name ?? null,
+    });
+    const question = await askProductQuestion({
+      productId: id,
+      userUid: decoded.uid,
+      userName: dbUser.displayName || decoded.email?.split('@')[0] || 'Kartly Shopper',
+      question: parsed.data.question,
+    });
+    res.status(201).json({ question });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to ask question.' });
+  }
+});
+
+app.post('/api/products/:id/stock-alert', requireAuth, async (req: AuthRequest, res: Response) => {
+  const id = parsePositiveId(req.params['id']);
+  if (!id) {
+    res.status(400).json({ error: 'Invalid product ID.' });
+    return;
+  }
+  const parsed = stockAlertSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Please enter a valid email address.' });
+    return;
+  }
+  try {
+    const decoded = req.user!;
+    await upsertUserProfile({ uid: decoded.uid, email: decoded.email ?? parsed.data.email });
+    const alert = await subscribeStockAlert(decoded.uid, id, parsed.data.email);
+    res.status(201).json({ alert });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to subscribe.' });
+  }
+});
+
+// Coupons
+app.get('/api/coupons', async (_req: Request, res: Response) => {
+  try {
+    const rows = await listActiveCoupons();
+    res.json({ coupons: rows });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to load coupons.' });
+  }
+});
+
+app.post('/api/coupons/validate', async (req: Request, res: Response) => {
+  const schema = z.object({
+    code: z.string().trim().min(1).max(40),
+    subtotal: z.number().min(0),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ valid: false, error: 'Enter a valid coupon code.' });
+    return;
+  }
+  const result = await validateCouponCode(parsed.data.code, parsed.data.subtotal);
+  if (!result.valid) {
+    res.status(400).json(result);
+    return;
+  }
+  res.json(result);
+});
+
+// Contact form
+app.post('/api/contact', contactLimiter, async (req: Request, res: Response) => {
+  const parsed = contactSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Please fill all fields.' });
+    return;
+  }
+  try {
+    const saved = await saveContactMessage(parsed.data);
+    res.status(201).json({ message: saved });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to send message.' });
+  }
+});
+
+// Auth profile sync (persists ALL signup/login fields to PostgreSQL)
+app.post('/api/auth/sync', authLimiter, requireAuth, async (req: AuthRequest, res: Response) => {
+  const parsed = syncProfileSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid profile details.' });
+    return;
+  }
+  try {
+    const decoded = req.user!;
+    const user = await upsertUserProfile({
+      uid: decoded.uid,
+      email: parsed.data.email ?? decoded.email ?? '',
+      phone: parsed.data.phone ?? decoded.phone_number ?? null,
+      displayName: parsed.data.displayName ?? decoded.name ?? null,
+      avatarUrl: parsed.data.avatarUrl ?? decoded.picture ?? null,
+      address: parsed.data.address ?? null,
+      referredByCode: parsed.data.referredByCode ?? null,
+    });
+    res.json({ user });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to sync profile.' });
+  }
+});
+
+app.get('/api/auth/profile', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const decoded = req.user!;
+    const user = await upsertUserProfile({
+      uid: decoded.uid,
+      email: decoded.email ?? '',
+      phone: decoded.phone_number ?? null,
+      displayName: decoded.name ?? null,
+      avatarUrl: decoded.picture ?? null,
+    });
+    res.json({ user });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to load profile.' });
+  }
+});
+
+app.patch('/api/auth/profile', requireAuth, async (req: AuthRequest, res: Response) => {
+  const parsed = updateProfileSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid profile fields.' });
+    return;
+  }
+  try {
+    const decoded = req.user!;
+    await upsertUserProfile({
+      uid: decoded.uid,
+      email: decoded.email ?? '',
+      phone: decoded.phone_number ?? null,
+      displayName: decoded.name ?? null,
+    });
+    const updated = await updateUserProfile(decoded.uid, parsed.data);
+    res.json({ user: updated });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to update profile.' });
+  }
+});
+
+// Cart
+app.get('/api/cart', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const decoded = req.user!;
+    await upsertUserProfile({ uid: decoded.uid, email: decoded.email ?? '' });
+    const items = await getCartForUser(decoded.uid);
+    const totalAmount = items.reduce((s, i) => s + i.price * i.quantity, 0);
+    const totalCount = items.reduce((s, i) => s + i.quantity, 0);
+    res.json({ items, totalAmount, totalCount });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to load cart.' });
+  }
+});
+
+app.post('/api/cart', requireAuth, async (req: AuthRequest, res: Response) => {
+  const parsed = cartAddSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid cart item.' });
+    return;
+  }
+  try {
+    const decoded = req.user!;
+    await upsertUserProfile({ uid: decoded.uid, email: decoded.email ?? '' });
+    const items = await setCartItemQuantity({
+      userUid: decoded.uid,
+      productId: parsed.data.productId,
+      quantity: parsed.data.quantity,
+      mode: 'increment',
+    });
+    res.json({
+      items,
+      totalAmount: items.reduce((s, i) => s + i.price * i.quantity, 0),
+      totalCount: items.reduce((s, i) => s + i.quantity, 0),
+    });
+  } catch (error) {
+    if (error instanceof Error) {
+      if (error.message === 'PRODUCT_NOT_FOUND') {
+        res.status(404).json({ error: 'Product not found.' });
+        return;
+      }
+      if (error.message === 'OUT_OF_STOCK') {
+        res.status(409).json({ error: 'This item is currently out of stock.' });
+        return;
+      }
+      if (error.message.startsWith('INSUFFICIENT_STOCK:')) {
+        res.status(409).json({ error: `Only ${error.message.split(':')[1]} units available.` });
+        return;
+      }
+    }
+    res.status(500).json({ error: 'Unable to update cart.' });
+  }
+});
+
+app.put('/api/cart/:productId', requireAuth, async (req: AuthRequest, res: Response) => {
+  const productId = parsePositiveId(req.params['productId']);
+  if (!productId) {
+    res.status(400).json({ error: 'Invalid product ID.' });
+    return;
+  }
+  const parsed = cartSetSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid quantity.' });
+    return;
+  }
+  try {
+    const items = await setCartItemQuantity({
+      userUid: req.user!.uid,
+      productId,
+      quantity: parsed.data.quantity,
+      mode: 'set',
+    });
+    res.json({
+      items,
+      totalAmount: items.reduce((s, i) => s + i.price * i.quantity, 0),
+      totalCount: items.reduce((s, i) => s + i.quantity, 0),
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('INSUFFICIENT_STOCK:')) {
+      res.status(409).json({ error: `Only ${error.message.split(':')[1]} units available.` });
+      return;
+    }
+    res.status(500).json({ error: 'Unable to update quantity.' });
+  }
+});
+
+app.delete('/api/cart/:productId', requireAuth, async (req: AuthRequest, res: Response) => {
+  const productId = parsePositiveId(req.params['productId']);
+  if (!productId) {
+    res.status(400).json({ error: 'Invalid product ID.' });
+    return;
+  }
+  try {
+    const items = await removeCartItem(req.user!.uid, productId);
+    res.json({
+      items,
+      totalAmount: items.reduce((s, i) => s + i.price * i.quantity, 0),
+      totalCount: items.reduce((s, i) => s + i.quantity, 0),
+    });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to remove item.' });
+  }
+});
+
+// Wishlist
+app.get('/api/wishlist', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const items = await getWishlistForUser(req.user!.uid);
+    res.json({ items });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to load wishlist.' });
+  }
+});
+
+app.post('/api/wishlist/toggle', requireAuth, async (req: AuthRequest, res: Response) => {
+  const schema = z.object({ productId: z.number().int().positive() });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid product ID.' });
+    return;
+  }
+  try {
+    const decoded = req.user!;
+    await upsertUserProfile({ uid: decoded.uid, email: decoded.email ?? '' });
+    const result = await toggleWishlistItem(decoded.uid, parsed.data.productId);
+    res.json(result);
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to update wishlist.' });
+  }
+});
+
+// Saved Addresses
+app.get('/api/addresses', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const rows = await listAddressesForUser(req.user!.uid);
+    res.json({ addresses: rows });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to load addresses.' });
+  }
+});
+
+app.post('/api/addresses', requireAuth, async (req: AuthRequest, res: Response) => {
+  const parsed = addressSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid address fields.' });
+    return;
+  }
+  try {
+    const decoded = req.user!;
+    await upsertUserProfile({ uid: decoded.uid, email: decoded.email ?? '' });
+    const created = await createAddress(decoded.uid, parsed.data);
+    res.status(201).json({ address: created });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to save address.' });
+  }
+});
+
+app.put('/api/addresses/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+  const id = parsePositiveId(req.params['id']);
+  if (!id) {
+    res.status(400).json({ error: 'Invalid address ID.' });
+    return;
+  }
+  const parsed = addressSchema.partial().safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid address.' });
+    return;
+  }
+  try {
+    const updated = await updateAddress(req.user!.uid, id, parsed.data);
+    if (!updated) {
+      res.status(404).json({ error: 'Address not found.' });
+      return;
+    }
+    res.json({ address: updated });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to update address.' });
+  }
+});
+
+app.delete('/api/addresses/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+  const id = parsePositiveId(req.params['id']);
+  if (!id) {
+    res.status(400).json({ error: 'Invalid address ID.' });
+    return;
+  }
+  try {
+    await deleteAddress(req.user!.uid, id);
+    res.json({ deleted: true });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to delete address.' });
+  }
+});
+
+// Notifications + Real-time SSE stream
+app.get('/api/notifications', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    void cleanupOldNotifications();
+    const rows = await listNotificationsForUser(req.user!.uid);
+    res.json({ notifications: rows });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to load notifications.' });
+  }
+});
+
+app.post('/api/push/subscribe', requireAuth, async (req: AuthRequest, res: Response) => {
+  const schema = z.object({
+    endpoint: z.string().trim().min(8).max(1000),
+    p256dh: z.string().trim().min(4).max(500).optional(),
+    auth: z.string().trim().min(2).max(300).optional(),
+    userAgent: z.string().trim().max(300).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid push subscription payload.' });
+    return;
+  }
+  try {
+    const sub = await savePushSubscription({
+      userUid: req.user!.uid,
+      endpoint: parsed.data.endpoint,
+      keys: {
+        ...(parsed.data.p256dh ? { p256dh: parsed.data.p256dh } : {}),
+        ...(parsed.data.auth ? { auth: parsed.data.auth } : {}),
+        ...(parsed.data.userAgent || req.headers['user-agent']
+          ? { userAgent: String(parsed.data.userAgent ?? req.headers['user-agent']).slice(0, 200) }
+          : {}),
+      },
+    });
+    res.status(201).json({ subscription: sub });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to save push subscription.' });
+  }
+});
+
+// Help Center tickets & auto-recorded call audio
+app.get('/api/help/tickets', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const [tickets, recordings] = await Promise.all([
+      listHelpTicketsForUser(req.user!.uid),
+      listCallRecordingsForUser(req.user!.uid),
+    ]);
+    res.json({ tickets, recordings });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to load help tickets.' });
+  }
+});
+
+app.post('/api/help/tickets', contactLimiter, requireAuth, async (req: AuthRequest, res: Response) => {
+  const schema = z.object({
+    subject: z.string().trim().min(2).max(140),
+    message: z.string().trim().min(5).max(2000),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid support ticket.' });
+    return;
+  }
+  try {
+    const ticket = await createHelpTicket({
+      userUid: req.user!.uid,
+      userEmail: req.user!.email ?? undefined,
+      subject: parsed.data.subject,
+      message: parsed.data.message,
+    });
+    res.status(201).json({ ticket });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to submit support ticket.' });
+  }
+});
+
+app.post('/api/help/recordings', contactLimiter, requireAuth, async (req: AuthRequest, res: Response) => {
+  const schema = z.object({
+    mimeType: z
+      .string()
+      .trim()
+      .refine((v) => /^audio\/(webm|ogg|mp4|mpeg|wav)(;.*)?$/i.test(v), 'Unsupported audio format.'),
+    audioBase64: z.string().min(16).max(4_500_000),
+    durationSeconds: z.number().finite().min(0).max(3600),
+    ticketId: z.number().int().positive().optional().nullable(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid call recording payload.' });
+    return;
+  }
+  try {
+    const cleanBase64 = parsed.data.audioBase64.replace(/^data:[^;]+;base64,/, '');
+    const buf = Buffer.from(cleanBase64, 'base64');
+    if (buf.length === 0 || buf.length > 3_200_000) {
+      res.status(400).json({ error: 'Recording must be under 3 MB.' });
+      return;
+    }
+    const recording = await saveCallRecording({
+      userUid: req.user!.uid,
+      ticketId: parsed.data.ticketId ?? null,
+      mimeType: parsed.data.mimeType.split(';')[0]!.toLowerCase(),
+      audioData: cleanBase64,
+      duration: Math.round(parsed.data.durationSeconds),
+    });
+    res.status(201).json({ recording });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to save call recording.' });
+  }
+});
+
+app.get('/api/help/recordings/:id/audio', async (req: AuthRequest, res: Response) => {
+  const id = parsePositiveId(req.params['id']);
+  if (!id) {
+    res.status(400).json({ error: 'Invalid recording ID.' });
+    return;
+  }
+  const sendAudio = async (allowAny: boolean, requesterUid?: string) => {
+    try {
+      const rec = await getCallRecordingById(id);
+      if (!rec || !rec.audioData) {
+        res.status(404).json({ error: 'Recording not found.' });
+        return;
+      }
+      if (!allowAny && rec.userUid !== requesterUid) {
+        const dbUser = requesterUid ? await getUserByUid(requesterUid) : null;
+        if (!dbUser || dbUser.role !== 'admin') {
+          res.status(403).json({ error: 'Forbidden.' });
+          return;
+        }
+      }
+      const audioBuffer = Buffer.from(rec.audioData, 'base64');
+      res.setHeader('Content-Type', rec.mimeType || 'audio/webm');
+      res.setHeader('Content-Length', String(audioBuffer.length));
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.send(audioBuffer);
+    } catch {
+      res.status(500).json({ error: 'Unable to load audio recording.' });
+    }
+  };
+  if (isValidAdminToken(req)) {
+    await sendAudio(true);
+    return;
+  }
+  requireAuth(req, res, async () => {
+    if (!req.user) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    await sendAudio(false, req.user.uid);
+  });
+});
+
+app.post('/api/notify/order', paymentLimiter, requireAuth, async (req: AuthRequest, res: Response) => {
+  const schema = z.object({ orderId: z.number().int().positive() });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Valid orderId is required.' });
+    return;
+  }
+  try {
+    const order = await getOrderForUserById(req.user!.uid, parsed.data.orderId);
+    if (!order) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    const results = await notifyOrderConfirmed(order);
+    res.json({ ok: true, results });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to send notifications.' });
+  }
+});
+
+app.patch('/api/notifications/:id/read', requireAuth, async (req: AuthRequest, res: Response) => {
+  const id = parsePositiveId(req.params['id']);
+  if (!id) {
+    res.status(400).json({ error: 'Invalid notification ID.' });
+    return;
+  }
+  try {
+    const updated = await markNotificationRead(req.user!.uid, id);
+    res.json({ notification: updated });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to update notification.' });
+  }
+});
+
+app.post('/api/notifications/read-all', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    await markAllNotificationsRead(req.user!.uid);
+    res.json({ ok: true });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to update notifications.' });
+  }
+});
+
+app.get('/api/stream/notifications', requireAuth, (req: AuthRequest, res: Response) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+  res.write(': connected\n\n');
+
+  const cleanup = subscribeUserStream(req.user!.uid, res);
+  const keepAlive = setInterval(() => {
+    try {
+      res.write(': ping\n\n');
+    } catch {
+      clearInterval(keepAlive);
+    }
+  }, 25000);
+
+  req.on('close', () => {
+    clearInterval(keepAlive);
+    cleanup();
+  });
+});
+
+// Orders & Reorder
+app.get('/api/orders', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const rows = await listOrdersForUser(req.user!.uid);
+    res.json({ orders: rows });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to load orders.' });
+  }
+});
+
+app.get('/api/orders/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+  const id = parsePositiveId(req.params['id']);
+  if (!id) {
+    res.status(400).json({ error: 'Invalid order ID.' });
+    return;
+  }
+  try {
+    const order = await getOrderForUserById(req.user!.uid, id);
+    if (!order) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    res.json({ order });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to load order.' });
+  }
+});
+
+app.post('/api/orders/:id/reorder', requireAuth, async (req: AuthRequest, res: Response) => {
+  const id = parsePositiveId(req.params['id']);
+  if (!id) {
+    res.status(400).json({ error: 'Invalid order ID.' });
+    return;
+  }
+  try {
+    const order = await getOrderForUserById(req.user!.uid, id);
+    if (!order) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    const skipped: string[] = [];
+    for (const item of order.items) {
+      try {
+        await setCartItemQuantity({
+          userUid: req.user!.uid,
+          productId: item.productId,
+          quantity: item.quantity,
+          mode: 'increment',
+        });
+      } catch {
+        skipped.push(item.name);
+      }
+    }
+    const items = await getCartForUser(req.user!.uid);
+    res.json({
+      items,
+      totalAmount: items.reduce((s, i) => s + i.price * i.quantity, 0),
+      totalCount: items.reduce((s, i) => s + i.quantity, 0),
+      skipped,
+    });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to reorder items.' });
+  }
+});
+
+// Live Order Tracking + SSE Stream
+app.get('/api/tracking/:trackingId', requireAuth, async (req: AuthRequest, res: Response) => {
+  const trackingId = req.params['trackingId'];
+  if (!trackingId) {
+    res.status(400).json({ error: 'Tracking ID required.' });
+    return;
+  }
+  try {
+    const dbUser = await getUserByUid(req.user!.uid);
+    const data = await getTrackingByTrackingId(trackingId, req.user!.uid, dbUser?.role === 'admin');
+    if (!data) {
+      res.status(404).json({ error: 'No order found for this tracking ID.' });
+      return;
+    }
+    res.json(data);
+  } catch (error) {
+    if (error instanceof Error && error.message === 'FORBIDDEN') {
+      res.status(403).json({ error: 'You do not have access to this shipment.' });
+      return;
+    }
+    res.status(500).json({ error: 'Unable to load tracking data.' });
+  }
+});
+
+app.post('/api/tracking/:trackingId/step', requireAuth, async (req: AuthRequest, res: Response) => {
+  const trackingId = req.params['trackingId'];
+  if (!trackingId) {
+    res.status(400).json({ error: 'Tracking ID required.' });
+    return;
+  }
+  const parsed = trackingStepSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid tracking update payload.' });
+    return;
+  }
+  try {
+    const dbUser = await getUserByUid(req.user!.uid);
+    const data = await getTrackingByTrackingId(trackingId, req.user!.uid, dbUser?.role === 'admin');
+    if (!data) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    const rawEta = typeof req.body?.etaMinutes === 'number' && Number.isFinite(req.body.etaMinutes)
+      ? Math.max(0, Math.round(req.body.etaMinutes))
+      : undefined;
+    const event = await appendTrackingEvent({
+      orderId: data.order.id,
+      status: parsed.data.status,
+      lat: parsed.data.lat,
+      lng: parsed.data.lng,
+      note: parsed.data.note,
+      etaMinutes: rawEta,
+    });
+    res.status(201).json({ event, status: parsed.data.status });
+  } catch (error) {
+    if (error instanceof Error && error.message === 'FORBIDDEN') {
+      res.status(403).json({ error: 'Forbidden.' });
+      return;
+    }
+    res.status(500).json({ error: 'Unable to update tracking.' });
+  }
+});
+
+app.get('/api/stream/tracking/:trackingId', requireAuth, async (req: AuthRequest, res: Response) => {
+  const trackingId = req.params['trackingId'];
+  if (!trackingId) {
+    res.status(400).json({ error: 'Tracking ID required.' });
+    return;
+  }
+  try {
+    const dbUser = await getUserByUid(req.user!.uid);
+    const data = await getTrackingByTrackingId(trackingId, req.user!.uid, dbUser?.role === 'admin');
+    if (!data) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+  } catch {
+    res.status(403).json({ error: 'Forbidden.' });
+    return;
+  }
+
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+  res.write(': connected\n\n');
+
+  const cleanup = subscribeOrderStream(trackingId, res);
+  const keepAlive = setInterval(() => {
+    try {
+      res.write(': ping\n\n');
+    } catch {
+      clearInterval(keepAlive);
+    }
+  }, 25000);
+
+  req.on('close', () => {
+    clearInterval(keepAlive);
+    cleanup();
+  });
+});
+
+// Razorpay Payments (server-side total calculation + HMAC-SHA256 verification)
+app.post('/api/payments/create-order', paymentLimiter, requireAuth, async (req: AuthRequest, res: Response) => {
+  const parsed = createOrderSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid checkout details.' });
+    return;
+  }
+  try {
+    const decoded = req.user!;
+    const dbUser = await upsertUserProfile({
+      uid: decoded.uid,
+      email: decoded.email ?? '',
+      phone: parsed.data.shippingAddress.phone || decoded.phone_number || null,
+      displayName: decoded.name ?? parsed.data.shippingAddress.fullName,
+    });
+
+    const cartRows = await getCartForUser(decoded.uid);
+    if (cartRows.length === 0) {
+      res.status(400).json({ error: 'Your cart is empty.' });
+      return;
+    }
+    for (const item of cartRows) {
+      if (item.stock < item.quantity) {
+        res.status(409).json({
+          error: `${item.name} only has ${item.stock} unit(s) available.`,
+        });
+        return;
+      }
+    }
+
+    const subtotalAmount = cartRows.reduce((s, i) => s + i.price * i.quantity, 0);
+    let discountAmount = 0;
+    let appliedCouponCode: string | null = null;
+
+    if (parsed.data.couponCode) {
+      const couponRes = await validateCouponCode(parsed.data.couponCode, subtotalAmount);
+      if (couponRes.valid) {
+        discountAmount = couponRes.discountAmount;
+        appliedCouponCode = couponRes.coupon.code;
+      }
+    }
+
+    const giftWrap = Boolean(parsed.data.giftWrap);
+    const giftWrapFee = giftWrap ? GIFT_WRAP_FEE : 0;
+
+    // Loyalty points redemption: 1 point = ₹1, capped at 25% of subtotal & user's balance
+    const maxRedeemable = Math.min(
+      dbUser.loyaltyPoints,
+      Math.floor(subtotalAmount * 0.25),
+      parsed.data.loyaltyPointsToRedeem ?? 0,
+    );
+    const loyaltyPointsUsed = Math.max(0, maxRedeemable);
+
+    const totalAmount = Math.max(1, subtotalAmount - discountAmount - loyaltyPointsUsed + giftWrapFee);
+    const amountPaise = totalAmount * 100;
+
+    const itemSnapshots = cartRows.map((i) => ({
+      productId: i.productId,
+      name: i.name,
+      price: i.price,
+      quantity: i.quantity,
+      imageUrl: i.imageUrl,
+      category: i.category,
+    }));
+
+    const creds = getRazorpayCredentials();
+    if (creds) {
+      const razorpay = new Razorpay({ key_id: creds.keyId, key_secret: creds.keySecret });
+      const rzpOrder = await razorpay.orders.create({
+        amount: amountPaise,
+        currency: 'INR',
+        receipt: `krt_${crypto.randomBytes(6).toString('hex')}`,
+        notes: { user_uid: decoded.uid },
+      });
+      const order = await createPendingOrder({
+        userUid: decoded.uid,
+        items: itemSnapshots,
+        subtotalAmount,
+        discountAmount,
+        giftWrapFee,
+        loyaltyPointsUsed,
+        couponCode: appliedCouponCode,
+        giftWrap,
+        giftMessage: giftWrap ? parsed.data.giftMessage?.trim() || null : null,
+        deliverySlot: parsed.data.deliverySlot ?? null,
+        totalAmount,
+        shippingAddress: parsed.data.shippingAddress,
+        razorpayOrderId: rzpOrder.id,
+        paymentMode: 'razorpay',
+      });
+      res.status(201).json({
+        mode: 'razorpay',
+        keyId: creds.keyId,
+        order,
+        razorpayOrder: { id: rzpOrder.id, amount: rzpOrder.amount, currency: rzpOrder.currency },
+      });
+      return;
+    }
+
+    const demoOrderId = `order_demo_${crypto.randomBytes(8).toString('hex')}`;
+    const order = await createPendingOrder({
+      userUid: decoded.uid,
+      items: itemSnapshots,
+      subtotalAmount,
+      discountAmount,
+      giftWrapFee,
+      loyaltyPointsUsed,
+      couponCode: appliedCouponCode,
+      giftWrap,
+      giftMessage: giftWrap ? parsed.data.giftMessage?.trim() || null : null,
+      deliverySlot: parsed.data.deliverySlot ?? null,
+      totalAmount,
+      shippingAddress: parsed.data.shippingAddress,
+      razorpayOrderId: demoOrderId,
+      paymentMode: 'demo',
+    });
+
+    res.status(201).json({
+      mode: 'demo',
+      keyId: null,
+      order,
+      razorpayOrder: { id: demoOrderId, amount: amountPaise, currency: 'INR' },
+    });
+  } catch (error) {
+    console.error('Create order failed:', error);
+    res.status(500).json({ error: 'Unable to initiate payment right now.' });
+  }
+});
+
+app.post('/api/payments/demo-sign', paymentLimiter, requireAuth, async (req: AuthRequest, res: Response) => {
+  if (getRazorpayCredentials()) {
+    res.status(403).json({ error: 'Demo mode is disabled when Razorpay keys are configured.' });
+    return;
+  }
+  const schema = z.object({ orderId: z.number().int().positive() });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid order ID.' });
+    return;
+  }
+  try {
+    const order = await getOrderForUserById(req.user!.uid, parsed.data.orderId);
+    if (!order || order.paymentMode !== 'demo' || order.paymentStatus !== 'pending' || !order.razorpayOrderId) {
+      res.status(404).json({ error: 'Pending demo order not found.' });
+      return;
+    }
+    const razorpayPaymentId = `pay_demo_${crypto.randomBytes(8).toString('hex')}`;
+    const razorpaySignature = createHmacSignature(order.razorpayOrderId, razorpayPaymentId, demoHmacSecret);
+    res.json({ razorpayOrderId: order.razorpayOrderId, razorpayPaymentId, razorpaySignature });
+  } catch {
+    res.status(500).json({ error: 'Unable to sign demo payment.' });
+  }
+});
+
+app.post('/api/payments/verify', paymentLimiter, requireAuth, async (req: AuthRequest, res: Response) => {
+  const parsed = verifyPaymentSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Missing required payment verification fields.' });
+    return;
+  }
+  try {
+    const order = await getOrderForUserById(req.user!.uid, parsed.data.orderId);
+    if (!order) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    if (order.razorpayOrderId !== parsed.data.razorpayOrderId) {
+      await updatePendingOrderStatus({ userUid: req.user!.uid, orderId: order.id, status: 'failed' });
+      res.status(400).json({ error: 'Payment reference mismatch.' });
+      return;
+    }
+    const secret =
+      order.paymentMode === 'razorpay' ? getRazorpayCredentials()?.keySecret : demoHmacSecret;
+    if (!secret) {
+      res.status(500).json({ error: 'Payment verification credentials missing.' });
+      return;
+    }
+    const valid = verifyHmacSignature(
+      parsed.data.razorpayOrderId,
+      parsed.data.razorpayPaymentId,
+      parsed.data.razorpaySignature,
+      secret,
+    );
+    if (!valid) {
+      await updatePendingOrderStatus({ userUid: req.user!.uid, orderId: order.id, status: 'failed' });
+      res.status(400).json({ error: 'Invalid payment signature.' });
+      return;
+    }
+    const paidOrder = await markOrderPaidAtomic({
+      userUid: req.user!.uid,
+      orderId: order.id,
+      razorpayPaymentId: parsed.data.razorpayPaymentId,
+      razorpaySignature: parsed.data.razorpaySignature,
+    });
+    if (paidOrder) {
+      // Automatically trigger Email + SMS + WhatsApp + Admin Alert and log in message_logs
+      notifyOrderConfirmed(paidOrder).catch((err) =>
+        console.error('Auto order notification failed:', err),
+      );
+    }
+    res.json({ verified: true, order: paidOrder });
+  } catch (error) {
+    console.error('Payment verification error:', error);
+    res.status(500).json({ error: 'Unable to verify payment.' });
+  }
+});
+
+app.post('/api/payments/status', paymentLimiter, requireAuth, async (req: AuthRequest, res: Response) => {
+  const schema = z.object({
+    orderId: z.number().int().positive(),
+    status: z.enum(['failed', 'cancelled']),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid status update.' });
+    return;
+  }
+  try {
+    const updated = await updatePendingOrderStatus({
+      userUid: req.user!.uid,
+      orderId: parsed.data.orderId,
+      status: parsed.data.status,
+    });
+    if (!updated) {
+      res.status(404).json({ error: 'Pending order not found.' });
+      return;
+    }
+    res.json({ order: updated });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to update status.' });
+  }
+});
+
+// Admin password status, one-time claim (only when env ADMIN_PASSWORD is unset), unlock, and lock
+app.get('/api/admin/status', (req: Request, res: Response) => {
+  res.json({
+    envConfigured: Boolean(getEnvAdminPassword()),
+    claimed: Boolean(claimedAdminHash),
+    unlocked: isValidAdminToken(req),
+  });
+});
+
+app.post('/api/admin/claim', authLimiter, (req: Request, res: Response) => {
+  if (getEnvAdminPassword() || claimedAdminHash) {
+    res.status(409).json({ error: 'Admin password is already configured.' });
+    return;
+  }
+  const parsed = z.object({ password: z.string().min(6).max(128) }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Choose a password of at least 6 characters.' });
+    return;
+  }
+  claimedAdminHash = hashPasscode(parsed.data.password);
+  const adminToken = issueAdminToken();
+  res.status(201).json({ adminToken });
+});
+
+app.post('/api/admin/unlock', authLimiter, (req: Request, res: Response) => {
+  const parsed = z.object({ password: z.string().min(1).max(128) }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Password is required.' });
+    return;
+  }
+  const envPw = getEnvAdminPassword();
+  let ok = false;
+  if (envPw) {
+    ok = timingSafeEqualsStr(parsed.data.password, envPw);
+  } else if (claimedAdminHash) {
+    const attempt = hashPasscode(parsed.data.password, claimedAdminHash.salt);
+    ok = timingSafeEqualsStr(attempt.hashHex, claimedAdminHash.hashHex);
+  } else {
+    res.status(409).json({ error: 'Admin password has not been set yet.' });
+    return;
+  }
+  if (!ok) {
+    res.status(401).json({ error: 'Incorrect developer passcode.' });
+    return;
+  }
+  const adminToken = issueAdminToken();
+  res.json({ adminToken });
+});
+
+app.post('/api/admin/lock', (req: Request, res: Response) => {
+  const raw = req.headers['x-admin-token'];
+  if (typeof raw === 'string') adminSessions.delete(raw);
+  res.json({ locked: true });
+});
+
+// Admin Dashboard APIs (protected by Firebase admin role OR server-verified X-Admin-Token)
+app.get('/api/admin/analytics', requireAdminAccess, async (_req: AuthRequest, res: Response) => {
+  try {
+    const data = await getAdminAnalytics();
+    res.json(data);
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to load analytics.' });
+  }
+});
+
+app.post('/api/admin/products', requireAdminAccess, async (req: AuthRequest, res: Response) => {
+  const parsed = adminProductCreateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid product fields.' });
+    return;
+  }
+  try {
+    const product = await adminCreateProduct(parsed.data);
+    res.status(201).json({ product });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to create product.' });
+  }
+});
+
+app.patch('/api/admin/products/:id', requireAdminAccess, async (req: AuthRequest, res: Response) => {
+  const id = parsePositiveId(req.params['id']);
+  if (!id) {
+    res.status(400).json({ error: 'Invalid product ID.' });
+    return;
+  }
+  const parsed = adminProductUpdateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid fields.' });
+    return;
+  }
+  try {
+    const updated = await adminUpdateProduct(id, parsed.data);
+    if (!updated) {
+      res.status(404).json({ error: 'Product not found.' });
+      return;
+    }
+    res.json({ product: updated });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to update product.' });
+  }
+});
+
+app.delete('/api/admin/products/:id', requireAdminAccess, async (req: AuthRequest, res: Response) => {
+  const id = parsePositiveId(req.params['id']);
+  if (!id) {
+    res.status(400).json({ error: 'Invalid product ID.' });
+    return;
+  }
+  try {
+    await adminDeleteProduct(id);
+    res.json({ deleted: true });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to delete product.' });
+  }
+});
+
+app.patch('/api/admin/orders/:id/status', requireAdminAccess, async (req: AuthRequest, res: Response) => {
+  const id = parsePositiveId(req.params['id']);
+  if (!id) {
+    res.status(400).json({ error: 'Invalid order ID.' });
+    return;
+  }
+  const schema = z.object({
+    status: z.enum(DELIVERY_STEPS),
+    lat: z.number().finite().min(-90).max(90).optional(),
+    lng: z.number().finite().min(-180).max(180).optional(),
+    note: z.string().trim().min(2).max(240).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid delivery status.' });
+    return;
+  }
+  try {
+    const event = await appendTrackingEvent({
+      orderId: id,
+      status: parsed.data.status,
+      lat: parsed.data.lat ?? 23.0255,
+      lng: parsed.data.lng ?? 72.5701,
+      note: parsed.data.note ?? `Status updated to ${parsed.data.status} by Kartx operations.`,
+    });
+    if (!event) {
+      res.status(404).json({ error: 'Order not found.' });
+      return;
+    }
+    res.json({ event });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to update status.' });
+  }
+});
+
+app.patch('/api/admin/questions/:id/answer', requireAdminAccess, async (req: AuthRequest, res: Response) => {
+  const id = parsePositiveId(req.params['id']);
+  if (!id) {
+    res.status(400).json({ error: 'Invalid question ID.' });
+    return;
+  }
+  const schema = z.object({ answer: z.string().trim().min(2).max(600) });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Answer cannot be empty.' });
+    return;
+  }
+  try {
+    const updated = await answerProductQuestion(id, parsed.data.answer);
+    if (!updated) {
+      res.status(404).json({ error: 'Question not found.' });
+      return;
+    }
+    res.json({ question: updated });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to answer question.' });
+  }
+});
+
+app.delete('/api/admin/reviews/:id', requireAdminAccess, async (req: AuthRequest, res: Response) => {
+  const id = parsePositiveId(req.params['id']);
+  if (!id) {
+    res.status(400).json({ error: 'Invalid review ID.' });
+    return;
+  }
+  try {
+    const deleted = await deleteReview(id, req.user?.uid ?? 'admin', true);
+    if (!deleted) {
+      res.status(404).json({ error: 'Review not found.' });
+      return;
+    }
+    res.json({ deleted: true, id });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to delete review.' });
+  }
+});
+
+app.get('/api/stream/admin/alerts', requireAdminAccess, (req: AuthRequest, res: Response) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+  res.write(': connected\n\n');
+
+  const cleanup = subscribeAdminAlertStream(res);
+  const keepAlive = setInterval(() => {
+    try {
+      res.write(': ping\n\n');
+    } catch {
+      clearInterval(keepAlive);
+    }
+  }, 25000);
+
+  req.on('close', () => {
+    clearInterval(keepAlive);
+    cleanup();
+  });
+});
+
+app.patch('/api/admin/alerts/:id/read', requireAdminAccess, async (req: AuthRequest, res: Response) => {
+  const id = parsePositiveId(req.params['id']);
+  if (!id) {
+    res.status(400).json({ error: 'Invalid alert ID.' });
+    return;
+  }
+  try {
+    const updated = await markAdminAlertRead(id);
+    res.json({ alert: updated });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to mark alert read.' });
+  }
+});
+
+app.post('/api/admin/alerts/read-all', requireAdminAccess, async (_req: AuthRequest, res: Response) => {
+  try {
+    await markAllAdminAlertsRead();
+    res.json({ ok: true });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to mark alerts read.' });
+  }
+});
+
+// Unknown API routes
+app.use('/api', (_req: Request, res: Response) => {
+  res.status(404).json({ error: 'API endpoint not found.' });
+});
+
+async function startServer() {
+  if (!isProduction) {
+    const { createServer } = await import('vite');
+    const vite = await createServer({
+      server: { middlewareMode: true, hmr: false, ws: false },
+      appType: 'spa',
+    });
+    // Vite 8 injects /@vite/client even when hmr: false and attempts ws://host:24678.
+    // Keep all Vite client exports (updateStyle, removeStyle, createHotContext) while skipping the WS connect.
+    app.get('/@vite/client', async (_req: Request, res: Response, next: NextFunction) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (!result?.code) {
+          next();
+          return;
+        }
+        const patched = result.code
+          .replace(
+            /transport\.connect\(createHMRHandler\(handleMessage\)\);?/,
+            '/* HMR WebSocket disabled in non-WebSocket preview environment */',
+          )
+          .replace(
+            'else throw new SendBeforeConnectError("send was called before connect");',
+            'else return;',
+          )
+          .replace(
+            'else throw new SendBeforeConnectError("invoke was called before connect");',
+            'else return undefined;',
+          );
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(patched);
+      } catch {
+        next();
+      }
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.get(/.*/, (_req: Request, res: Response) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Kartly server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});

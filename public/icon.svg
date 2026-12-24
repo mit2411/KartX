@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Kartly">
+  <rect width="512" height="512" rx="112" fill="#1E3A8A" />
+  <path d="M156 178 H356 L382 374 C384 390 371 404 355 404 H157 C141 404 128 390 130 374 Z" fill="#FFFFFF" />
+  <path d="M202 184 V148 C202 118 226 94 256 94 C286 94 310 118 310 148 V184" fill="none" stroke="#F97316" stroke-width="32" stroke-linecap="round" />
+  <path d="M214 278 L256 322 L310 250" fill="none" stroke="#1E3A8A" stroke-width="28" stroke-linecap="round" stroke-linejoin="round" />
+</svg>
