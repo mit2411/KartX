@@ -3,15 +3,18 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowLeftRight,
   Bell,
+  ChevronDown,
   Heart,
   Minus,
   Pencil,
   Plus,
   ShieldCheck,
+  ShoppingCart,
   Star,
   Trash2,
   Truck,
   X,
+  Zap,
 } from 'lucide-react';
 import { Breadcrumbs } from '../components/Breadcrumbs.tsx';
 import { ProductCard } from '../components/ProductCard.tsx';
@@ -40,6 +43,7 @@ export function ProductDetailPage({ productId }: { productId: number }) {
   const [product, setProduct] = useState<Product | null>(null);
   const [loading, setLoading] = useState(true);
   const [quantity, setQuantity] = useState(1);
+  const [openAccordion, setOpenAccordion] = useState<'description' | 'specs' | 'reviews' | null>('description');
 
   const [reviews, setReviews] = useState<Review[]>([]);
   const [rating, setRating] = useState(5);
@@ -382,100 +386,126 @@ export function ProductDetailPage({ productId }: { productId: number }) {
           onNavigate={navigate}
         />
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
-          <div className="lg:col-span-7 lg:sticky lg:top-24">
-            <div className="aspect-[4/3] rounded-2xl overflow-hidden bg-[#EFF1F3] dark:bg-slate-800">
-              <ProductMedia imageUrl={product.imageUrl} alt={product.name} />
-            </div>
-          </div>
-
-          <div className="lg:col-span-5 lg:sticky lg:top-24 space-y-6">
-            <div>
-              <p className="text-sm text-gray-500 dark:text-slate-400">
-                {product.category}
-                <span className="mx-2">·</span>
-                <span className="inline-flex items-center gap-1 tabular-nums">
-                  <Star className="w-3.5 h-3.5 fill-[#F97316] text-[#F97316]" />
-                  {liveAvgRating.toFixed(1)} ({reviews.length || product.reviewCount})
-                </span>
-                <span className="mx-2">·</span>
-                <span className={product.stock > 0 ? 'text-[#16A34A] font-medium' : 'text-red-600 font-medium'}>
-                  {product.stock > 0 ? `${product.stock} in stock` : 'Out of stock'}
-                </span>
-              </p>
-
-              <h1 className="mt-2 font-display text-3xl font-bold tracking-tight text-[#1F2937] dark:text-white text-balance">
-                {product.name}
-              </h1>
-
-              <div className="mt-4 flex items-baseline gap-3 tabular-nums">
-                <span className="font-mono text-2xl font-semibold text-[#1E3A8A] dark:text-blue-400">
-                  {formatMoney(product.price, currency)}
-                </span>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
+          {/* Hover-Zoom Product Gallery */}
+          <div className="lg:col-span-7 lg:sticky lg:top-28">
+            <div className="group kartx-card p-3 sm:p-4 overflow-hidden">
+              <div className="relative aspect-[4/3] rounded-xl overflow-hidden bg-gradient-to-br from-slate-100 to-slate-200/70 dark:from-slate-800 dark:to-slate-900">
+                <ProductMedia
+                  imageUrl={product.imageUrl}
+                  alt={product.name}
+                  className="transition-transform duration-500 ease-out group-hover:scale-110"
+                />
                 {product.originalPrice && product.originalPrice > product.price && (
-                  <span className="font-mono text-base text-gray-400 line-through">
-                    {formatMoney(product.originalPrice, currency)}
+                  <span className="absolute top-3 left-3 px-3 py-1 rounded-[6px] bg-gradient-to-r from-[#F97316] to-red-600 text-white text-xs font-bold tabular-nums shadow-md">
+                    {Math.round(((product.originalPrice - product.price) / product.originalPrice) * 100)}% OFF
                   </span>
                 )}
               </div>
             </div>
+          </div>
 
-            <p className="text-[15px] leading-relaxed text-gray-600 dark:text-slate-300">
-              {product.description}
-            </p>
-
-            {specs.length > 0 && (
-              <div className="pt-4 border-t border-gray-200 dark:border-slate-800">
-                <h2 className="text-xs font-semibold text-gray-500 dark:text-slate-400">
-                  Specifications
-                </h2>
-                <ul className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-sm">
-                  {specs.map((s) => (
-                    <li key={s}>{s}</li>
-                  ))}
-                </ul>
+          {/* Sticky Purchase Card */}
+          <div className="lg:col-span-5 lg:sticky lg:top-28 kartx-card p-6 sm:p-7 space-y-6">
+            <div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-bold uppercase tracking-wider text-[#0EA5E9]">
+                  {product.category}
+                </span>
+                <span className="text-[#E5E7EB] dark:text-[#334155]">·</span>
+                <span className="inline-flex items-center gap-1 tabular-nums font-semibold text-[#1F2937] dark:text-slate-200">
+                  <Star className="w-3.5 h-3.5 fill-[#F97316] text-[#F97316]" />
+                  {liveAvgRating.toFixed(1)}
+                  <span className="text-[#6B7280] dark:text-[#94A3B8] font-normal">
+                    ({reviews.length || product.reviewCount})
+                  </span>
+                </span>
+                <span className="text-[#E5E7EB] dark:text-[#334155]">·</span>
+                <span className={`inline-flex items-center gap-1.5 font-semibold ${product.stock > 0 ? 'text-[#16A34A]' : 'text-[#DC2626]'}`}>
+                  <span className={`w-2 h-2 rounded-full ${product.stock > 0 ? 'bg-[#16A34A]' : 'bg-[#DC2626]'}`} />
+                  {product.stock > 0 ? `${product.stock} in stock` : 'Out of stock'}
+                </span>
               </div>
-            )}
+
+              <h1 className="mt-2.5 font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-[#1F2937] dark:text-[#F1F5F9] text-balance leading-tight">
+                {product.name}
+              </h1>
+
+              <div className="mt-4 flex flex-wrap items-baseline gap-3 tabular-nums">
+                <span className="font-display text-3xl font-extrabold text-[#1E3A8A] dark:text-[#0EA5E9]">
+                  {formatMoney(product.price, currency)}
+                </span>
+                {product.originalPrice && product.originalPrice > product.price && (
+                  <>
+                    <span className="text-base text-[#6B7280] dark:text-[#94A3B8] line-through">
+                      {formatMoney(product.originalPrice, currency)}
+                    </span>
+                    <span className="text-sm font-bold text-[#16A34A]">
+                      Save {formatMoney(product.originalPrice - product.price, currency)}
+                    </span>
+                  </>
+                )}
+              </div>
+              <p className="mt-1 text-xs text-[#6B7280] dark:text-[#94A3B8]">
+                Inclusive of all taxes · Free delivery on orders above ₹999
+              </p>
+            </div>
 
             {product.stock > 0 ? (
-              <div className="pt-4 border-t border-gray-200 dark:border-slate-800 space-y-4">
+              <div className="pt-4 border-t border-[#E5E7EB] dark:border-[#334155] space-y-4">
                 <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium">Quantity</span>
-                  <div className="inline-flex items-center border border-gray-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900">
+                  <span className="text-sm font-semibold">Quantity</span>
+                  <div className="inline-flex items-center border border-[#E5E7EB] dark:border-[#334155] rounded-[10px] bg-[#F9FAFB] dark:bg-[#0F172A]">
                     <button
                       type="button"
                       onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                      className="p-2.5 cursor-pointer"
+                      className="p-2.5 hover:text-[#F97316] cursor-pointer transition-colors"
                     >
                       <Minus className="w-4 h-4" />
                     </button>
-                    <span className="px-4 text-sm font-medium tabular-nums">{quantity}</span>
+                    <span className="px-4 text-sm font-bold tabular-nums">{quantity}</span>
                     <button
                       type="button"
                       onClick={() => setQuantity((q) => Math.min(product.stock, q + 1))}
-                      className="p-2.5 cursor-pointer"
+                      className="p-2.5 hover:text-[#F97316] cursor-pointer transition-colors"
                     >
                       <Plus className="w-4 h-4" />
                     </button>
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => addToCart(product, quantity)}
-                  className="w-full py-3.5 px-6 text-sm font-semibold text-white bg-[#1E3A8A] hover:bg-[#1E40AF] rounded-lg transition-colors cursor-pointer"
-                >
-                  Add to Bag — {formatMoney(product.price * quantity, currency)}
-                </button>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <motion.button
+                    whileTap={{ scale: 0.97 }}
+                    type="button"
+                    onClick={() => addToCart(product, quantity)}
+                    className="kartx-btn-primary w-full py-3.5 px-4 text-sm font-bold inline-flex items-center justify-center gap-2"
+                  >
+                    <ShoppingCart className="w-4 h-4" />
+                    <span>Add to Bag</span>
+                  </motion.button>
+                  <motion.button
+                    whileTap={{ scale: 0.97 }}
+                    type="button"
+                    onClick={async () => {
+                      await addToCart(product, quantity);
+                      navigate('/checkout');
+                    }}
+                    className="kartx-btn-accent w-full py-3.5 px-4 text-sm font-bold inline-flex items-center justify-center gap-2"
+                  >
+                    <Zap className="w-4 h-4" />
+                    <span>Buy Now</span>
+                  </motion.button>
+                </div>
               </div>
             ) : (
-              <div className="pt-4 border-t border-gray-200 dark:border-slate-800 space-y-3">
-                <div className="flex items-center gap-2 text-sm font-medium text-[#F97316]">
+              <div className="pt-4 border-t border-[#E5E7EB] dark:border-[#334155] space-y-3">
+                <div className="flex items-center gap-2 text-sm font-semibold text-[#F97316]">
                   <Bell className="w-4 h-4" />
                   <span>Back-in-Stock Alert</span>
                 </div>
                 {alertSaved ? (
-                  <p className="text-sm text-[#16A34A]">
+                  <p className="text-sm text-[#16A34A] font-medium">
                     Alert registered! You will receive a notification as soon as stock returns.
                   </p>
                 ) : (
@@ -486,11 +516,11 @@ export function ProductDetailPage({ productId }: { productId: number }) {
                       value={alertEmail}
                       onChange={(e) => setAlertEmail(e.target.value)}
                       placeholder="your@email.com"
-                      className="flex-1 px-3 py-2 text-sm bg-white dark:bg-slate-900 border border-gray-300 dark:border-slate-700 rounded-lg"
+                      className="kartx-input flex-1 px-3 py-2 text-sm"
                     />
                     <button
                       type="submit"
-                      className="px-4 py-2 text-sm font-semibold text-white bg-[#F97316] rounded-lg hover:bg-[#EA580C] cursor-pointer whitespace-nowrap"
+                      className="kartx-btn-accent px-4 py-2 text-sm font-semibold whitespace-nowrap"
                     >
                       Notify Me
                     </button>
@@ -500,41 +530,121 @@ export function ProductDetailPage({ productId }: { productId: number }) {
             )}
 
             <div className="grid grid-cols-2 gap-3">
-              <button
+              <motion.button
+                whileTap={{ scale: 0.95 }}
                 type="button"
                 onClick={() => toggleWishlist(product.id)}
-                className={`py-2.5 px-3 text-xs font-medium rounded-lg border inline-flex items-center justify-center gap-2 cursor-pointer ${
+                className={`py-2.5 px-3 text-xs font-semibold rounded-[10px] border inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
                   isWishlisted
                     ? 'border-[#F97316] text-[#F97316] bg-orange-50 dark:bg-orange-950/30'
-                    : 'border-gray-300 dark:border-slate-700 hover:bg-gray-50 dark:hover:bg-slate-800'
+                    : 'border-[#E5E7EB] dark:border-[#334155] hover:border-[#F97316] hover:text-[#F97316]'
                 }`}
               >
                 <Heart className={`w-3.5 h-3.5 ${isWishlisted ? 'fill-current' : ''}`} />
                 <span>{isWishlisted ? 'Wishlisted' : 'Save for Later'}</span>
-              </button>
-              <button
+              </motion.button>
+              <motion.button
+                whileTap={{ scale: 0.95 }}
                 type="button"
                 onClick={() => toggleCompare(product.id)}
-                className={`py-2.5 px-3 text-xs font-medium rounded-lg border inline-flex items-center justify-center gap-2 cursor-pointer ${
+                className={`py-2.5 px-3 text-xs font-semibold rounded-[10px] border inline-flex items-center justify-center gap-2 cursor-pointer transition-colors ${
                   isCompared
-                    ? 'border-[#1E3A8A] text-[#1E3A8A] bg-blue-50 dark:bg-blue-950/30'
-                    : 'border-gray-300 dark:border-slate-700 hover:bg-gray-50 dark:hover:bg-slate-800'
+                    ? 'border-[#1E3A8A] text-[#1E3A8A] bg-blue-50 dark:bg-blue-950/30 dark:text-[#0EA5E9]'
+                    : 'border-[#E5E7EB] dark:border-[#334155] hover:border-[#1E3A8A] hover:text-[#1E3A8A]'
                 }`}
               >
                 <ArrowLeftRight className="w-3.5 h-3.5" />
                 <span>{isCompared ? 'In Compare' : 'Compare'}</span>
-              </button>
+              </motion.button>
             </div>
 
-            <div className="pt-4 border-t border-gray-200 dark:border-slate-800 space-y-2.5 text-sm text-gray-600 dark:text-slate-400">
-              <div className="flex items-center gap-2.5">
-                <Truck className="w-4 h-4 text-[#1E3A8A] dark:text-blue-400 shrink-0" />
-                <span>Live OpenStreetMap courier tracking included on every order.</span>
+            {/* Delivery Info Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
+              <div className="p-3 rounded-xl bg-[#F9FAFB] dark:bg-[#0F172A] border border-[#E5E7EB] dark:border-[#334155] flex items-start gap-2.5">
+                <Truck className="w-4 h-4 text-[#1E3A8A] dark:text-[#0EA5E9] shrink-0 mt-0.5" />
+                <div className="text-xs">
+                  <p className="font-semibold text-[#1F2937] dark:text-slate-100">Live Tracking</p>
+                  <p className="text-[#6B7280] dark:text-[#94A3B8]">OpenStreetMap route updates</p>
+                </div>
               </div>
-              <div className="flex items-center gap-2.5">
-                <ShieldCheck className="w-4 h-4 text-[#16A34A] shrink-0" />
-                <span>1-year warranty and verified Razorpay INR checkout.</span>
+              <div className="p-3 rounded-xl bg-[#F9FAFB] dark:bg-[#0F172A] border border-[#E5E7EB] dark:border-[#334155] flex items-start gap-2.5">
+                <ShieldCheck className="w-4 h-4 text-[#16A34A] shrink-0 mt-0.5" />
+                <div className="text-xs">
+                  <p className="font-semibold text-[#1F2937] dark:text-slate-100">1-Year Warranty</p>
+                  <p className="text-[#6B7280] dark:text-[#94A3B8]">Verified Razorpay checkout</p>
+                </div>
               </div>
+            </div>
+
+            {/* Interactive Accordion: Description / Specs / Reviews */}
+            <div className="border-t border-[#E5E7EB] dark:border-[#334155] divide-y divide-[#E5E7EB] dark:divide-[#334155]">
+              {[
+                {
+                  key: 'description' as const,
+                  title: 'Description',
+                  body: (
+                    <p className="text-sm leading-relaxed text-[#6B7280] dark:text-slate-300">
+                      {product.description}
+                    </p>
+                  ),
+                },
+                ...(specs.length > 0
+                  ? [
+                      {
+                        key: 'specs' as const,
+                        title: 'Specifications',
+                        body: (
+                          <ul className="grid grid-cols-1 gap-1.5 text-sm text-[#6B7280] dark:text-slate-300">
+                            {specs.map((s) => (
+                              <li key={s} className="flex items-start gap-2">
+                                <span className="w-1.5 h-1.5 rounded-full bg-[#F97316] mt-2 shrink-0" />
+                                <span>{s}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        ),
+                      },
+                    ]
+                  : []),
+                {
+                  key: 'reviews' as const,
+                  title: `Reviews Summary (${reviews.length})`,
+                  body: (
+                    <p className="text-sm text-[#6B7280] dark:text-slate-300">
+                      Average rating <strong className="text-[#1F2937] dark:text-white">{liveAvgRating.toFixed(1)} / 5</strong> based on {reviews.length || product.reviewCount} verified customer reviews. Scroll below to read all reviews or share yours.
+                    </p>
+                  ),
+                },
+              ].map((sec) => {
+                const open = openAccordion === sec.key;
+                return (
+                  <div key={sec.key} className="py-3">
+                    <button
+                      type="button"
+                      onClick={() => setOpenAccordion(open ? null : sec.key)}
+                      className="w-full flex items-center justify-between text-sm font-bold text-[#1F2937] dark:text-slate-100 cursor-pointer"
+                    >
+                      <span>{sec.title}</span>
+                      <ChevronDown
+                        className={`w-4 h-4 text-[#6B7280] transition-transform duration-200 ${open ? 'rotate-180' : ''}`}
+                      />
+                    </button>
+                    <AnimatePresence initial={false}>
+                      {open && (
+                        <motion.div
+                          initial={{ height: 0, opacity: 0 }}
+                          animate={{ height: 'auto', opacity: 1 }}
+                          exit={{ height: 0, opacity: 0 }}
+                          transition={{ duration: 0.2, ease: 'easeOut' }}
+                          className="overflow-hidden"
+                        >
+                          <div className="pt-2.5">{sec.body}</div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>

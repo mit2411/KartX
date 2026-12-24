@@ -8,7 +8,9 @@ import {
 } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { onAuthStateChanged, type User } from 'firebase/auth';
+import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
 import { auth, authFetch } from './firebase.ts';
+import { supabase } from './supabase.ts';
 import type {
   AppNotification,
   CartItem,
@@ -30,6 +32,7 @@ interface AppContextValue {
   refreshProfile: () => Promise<void>;
   categories: Category[];
   allProducts: Product[];
+  productsLoading: boolean;
   refreshProducts: () => Promise<void>;
   cartItems: CartItem[];
   cartTotal: number;
@@ -98,6 +101,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const [categories, setCategories] = useState<Category[]>([]);
   const [allProducts, setAllProducts] = useState<Product[]>([]);
+  const [productsLoading, setProductsLoading] = useState(true);
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
   const [cartTotal, setCartTotal] = useState(0);
   const [cartCount, setCartCount] = useState(0);
@@ -184,7 +188,46 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refreshProducts = useCallback(async () => {
+    setProductsLoading(true);
     try {
+      // Load directly from Supabase when configured (Netlify + Supabase deployment)
+      if (supabase) {
+        const [{ data: sbProds, error: pErr }, { data: sbCats, error: cErr }] = await Promise.all([
+          supabase.from('products').select('*').order('id', { ascending: false }),
+          supabase.from('categories').select('*').order('id', { ascending: true }),
+        ]);
+        if (!pErr && !cErr && sbProds && sbCats && sbProds.length > 0) {
+          setAllProducts(
+            sbProds.map((row: Record<string, unknown>) => ({
+              id: Number(row['id']),
+              slug: String(row['slug'] ?? ''),
+              name: String(row['name'] ?? ''),
+              description: String(row['description'] ?? ''),
+              price: Number(row['price'] ?? 0),
+              originalPrice: row['original_price'] != null ? Number(row['original_price']) : null,
+              imageUrl: String(row['image_url'] ?? ''),
+              stock: Number(row['stock'] ?? 0),
+              category: String(row['category'] ?? 'Electronics'),
+              specs: String(row['specs'] ?? ''),
+              rating: Number(row['rating'] ?? 4.5),
+              reviewCount: Number(row['review_count'] ?? 0),
+              isFeatured: Boolean(row['is_featured']),
+              createdAt: String(row['created_at'] ?? new Date().toISOString()),
+            })),
+          );
+          setCategories(
+            sbCats.map((row: Record<string, unknown>) => ({
+              id: Number(row['id']),
+              name: String(row['name'] ?? ''),
+              slug: String(row['slug'] ?? ''),
+              imageUrl: String(row['image_url'] ?? ''),
+              description: String(row['description'] ?? ''),
+            })),
+          );
+          return;
+        }
+      }
+
       const [pRes, cRes] = await Promise.all([
         fetch('/api/products'),
         fetch('/api/categories'),
@@ -199,6 +242,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
     } catch {
       // Keep previous state
+    } finally {
+      setProductsLoading(false);
     }
   }, []);
 
@@ -510,6 +555,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         refreshProfile,
         categories,
         allProducts,
+        productsLoading,
         refreshProducts,
         cartItems,
         cartTotal,
@@ -553,19 +599,34 @@ export function AppProvider({ children }: { children: ReactNode }) {
             key={toast.msg}
             role="status"
             aria-live="polite"
-            initial={{ opacity: 0, x: 48, scale: 0.96 }}
+            initial={{ opacity: 0, x: 56, scale: 0.95 }}
             animate={{ opacity: 1, x: 0, scale: 1 }}
-            exit={{ opacity: 0, x: 48, scale: 0.96 }}
+            exit={{ opacity: 0, x: 56, scale: 0.95 }}
             transition={{ type: 'spring', stiffness: 420, damping: 28 }}
-            className={`fixed top-20 right-4 sm:right-6 z-50 px-4 py-3 rounded-xl text-sm font-medium text-white shadow-xl max-w-sm ${
+            className={`fixed top-20 right-4 sm:right-6 z-50 flex items-start gap-3 px-4 py-3.5 rounded-xl bg-white dark:bg-[#1E293B] text-[#1F2937] dark:text-[#F1F5F9] border border-[#E5E7EB] dark:border-[#334155] border-l-4 shadow-xl max-w-sm ${
               toast.tone === 'error'
-                ? 'bg-red-700'
+                ? 'border-l-[#DC2626]'
                 : toast.tone === 'success'
-                  ? 'bg-[#16A34A]'
-                  : 'bg-[#1E3A8A]'
+                  ? 'border-l-[#16A34A]'
+                  : 'border-l-[#0EA5E9]'
             }`}
           >
-            {toast.msg}
+            {toast.tone === 'error' ? (
+              <AlertCircle className="w-5 h-5 text-[#DC2626] shrink-0 mt-0.5" />
+            ) : toast.tone === 'success' ? (
+              <CheckCircle2 className="w-5 h-5 text-[#16A34A] shrink-0 mt-0.5" />
+            ) : (
+              <Info className="w-5 h-5 text-[#0EA5E9] shrink-0 mt-0.5" />
+            )}
+            <p className="text-sm font-medium leading-snug flex-1">{toast.msg}</p>
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              aria-label="Dismiss notification"
+              className="p-0.5 text-[#6B7280] hover:text-[#1F2937] dark:hover:text-white cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </motion.div>
         )}
       </AnimatePresence>

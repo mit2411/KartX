@@ -7,7 +7,7 @@ Production-grade full-stack e-commerce storefront with real-time live reviews, a
 - **Frontend**: React 19 (Vite) + Tailwind CSS + Framer Motion + Recharts + Leaflet/OSRM + jsPDF
 - **Backend**: Node.js + Express (`server.ts`) with Server-Sent Events (SSE) for real-time reviews, tracking, notifications, and admin alerts
 - **Database**: PostgreSQL (20 tables via Drizzle ORM on Cloud SQL in live preview; standalone `supabase/schema.sql` with RLS + Realtime included for Supabase)
-- **Authentication**: Firebase Auth (`sigma-territory-hn2tx`) — Google Sign-In, Phone OTP, Email/Password
+- **Authentication**: Firebase Auth (`sigma-territory-hn2tx`) — Google Sign-In, Apple Sign-In, Email/Password
 - **Payments**: Razorpay INR checkout with HMAC-SHA256 verification
 - **Netlify Deliverables**: `netlify.toml` + `netlify/functions/{create-razorpay-order,verify-razorpay-payment,admin-data,notify-order,review-alert}.mjs`
 
@@ -30,6 +30,17 @@ Copy `.env.example` to `.env` and populate your credentials (never commit real s
 2. **Automatic Map Tracking (`/track/:trackingId`)**: 5-second simulated courier progression updates both `order_tracking` and `tracking_sessions` (`courier_lat`, `courier_lng`, `eta_minutes`) and dispatches SMS/Email alerts on `Out for Delivery` and `Delivered`.
 3. **Help Center (`/help-center`)**: Submit support tickets (`help_tickets` + instant admin alert) or start a browser-based support call using `MediaRecorder` that auto-records audio and saves it securely (`call_recordings`, streamed via authenticated `/api/help/recordings/:id/audio`; when deploying standalone on Supabase, create a private Storage bucket named `call-recordings`).
 4. **Admin Portal (`/admin`)**: Click the subtle triple-line icon next to **Developer Access** in the footer, enter `ADMIN_PASSWORD`, and inspect Analytics, Users, Products, Orders, Order Tracking, Cart, Wishlist, Reviews (with live delete), Coupons, Notifications, Help Tickets, Call Recordings (with playback), Message Logs, Tracking Sessions, Admin Alerts (with live SSE bell), and Q&A.
+
+## Apple Sign-In Setup (Firebase)
+
+Kartx uses Firebase `OAuthProvider("apple.com")` with `signInWithPopup` (scopes: `email`, `name`). Phone OTP login has been completely removed; phone numbers are collected only as optional contact information in user profiles and checkout.
+
+To enable Apple Sign-In:
+
+1. Open [Firebase Console → Authentication → Sign-in method](https://console.firebase.google.com/project/sigma-territory-hn2tx/authentication/providers) and **enable Apple**.
+2. In the Apple provider settings, enter your **Service ID**, **Apple Team ID**, **Key ID**, and **Private Key** from your Apple Developer account.
+3. Go to **Authentication → Settings → Authorized domains** and add `localhost`, your AI Studio preview domain, and your Netlify production domain (e.g. `your-site.netlify.app`).
+4. Note: Configuring Sign in with Apple requires an active **Apple Developer Program** membership ($99/year). Until the provider is enabled in Firebase, clicking **Sign in with Apple** safely displays a toast message (`"Apple Sign-In not configured yet"`) instead of crashing.
 
 ## Scripts
 

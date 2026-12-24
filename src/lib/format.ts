@@ -44,24 +44,27 @@ export function formatShortDate(iso: string): string {
   }).format(date);
 }
 
-export function formatAuthError(error: unknown): string {
+export function formatAuthError(error: unknown, provider?: 'apple' | 'google' | 'email'): string {
   const code =
     typeof error === 'object' && error !== null && 'code' in error
       ? String((error as { code?: unknown }).code)
       : '';
+
   switch (code) {
     case 'auth/popup-closed-by-user':
-      return 'Sign-in window was closed before completing login.';
+      return 'Sign-in popup was closed before completing login.';
+    case 'auth/cancelled-popup-request':
+      return 'Another sign-in popup is already open. Please finish or close it and try again.';
     case 'auth/popup-blocked':
       return 'Popup blocked by browser. Allow popups for this site and try again.';
-    case 'auth/invalid-phone-number':
-      return 'Enter a valid phone number in international format (e.g. +919876543210).';
-    case 'auth/invalid-verification-code':
-      return 'Incorrect verification code. Please check and try again.';
-    case 'auth/code-expired':
-      return 'Verification code expired. Request a new code.';
+    case 'auth/account-exists-with-different-credential':
+      return 'An account already exists with this email using a different sign-in method. Please sign in with that provider instead.';
+    case 'auth/unauthorized-domain':
+      return 'This domain is not authorized in Firebase Authentication. Add it under Settings -> Authorized domains.';
     case 'auth/operation-not-allowed':
-      return 'Enable this sign-in provider in Firebase Console (Authentication -> Sign-in method). Google Sign-In is ready immediately.';
+      return provider === 'apple'
+        ? 'Apple Sign-In not configured yet. Enable it in Firebase Authentication or use Google/Email.'
+        : 'This sign-in method is not configured yet in Firebase Authentication.';
     case 'auth/email-already-in-use':
       return 'An account already exists with this email. Please sign in instead.';
     case 'auth/invalid-credential':
@@ -73,7 +76,7 @@ export function formatAuthError(error: unknown): string {
     case 'auth/invalid-email':
       return 'Enter a valid email address.';
     case 'auth/too-many-requests':
-      return 'Too many attempts. Please wait a minute and retry.';
+      return 'Too many attempts from this device. Please wait a few minutes before retrying.';
     default:
       return error instanceof Error ? error.message : 'Authentication failed. Please try again.';
   }

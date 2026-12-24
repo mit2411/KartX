@@ -267,36 +267,51 @@ export function TrackingPage({ trackingId }: { trackingId: string }) {
 
       {/* Live Map + ETA Strip */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <div className="lg:col-span-8 space-y-3">
-          <LiveCourierMap
-            warehouse={warehouse}
-            destination={destination}
-            routeCoords={routeCoords}
-            courierPos={courierPos}
-          />
-          <div className="grid grid-cols-3 gap-4 bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-800 rounded-xl p-4 text-center">
+        <div className="lg:col-span-8 space-y-4">
+          <div className="relative kartx-card p-2 overflow-hidden">
+            <div className="rounded-xl overflow-hidden">
+              <LiveCourierMap
+                warehouse={warehouse}
+                destination={destination}
+                routeCoords={routeCoords}
+                courierPos={courierPos}
+              />
+            </div>
+            {/* Floating top-left status pill */}
+            <div className="pointer-events-none absolute top-5 left-5 z-[400] inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/95 dark:bg-[#0F172A]/95 backdrop-blur-md border border-[#E5E7EB] dark:border-[#334155] shadow-md text-xs font-bold text-[#1E3A8A] dark:text-[#0EA5E9]">
+              <span className="w-2 h-2 rounded-full bg-[#16A34A] animate-pulse" />
+              <span>{order.deliveryStatus}</span>
+            </div>
+            {/* Floating top-right ETA badge */}
+            <div className="pointer-events-none absolute top-5 right-5 z-[400] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-gradient-to-r from-[#1E3A8A] to-indigo-700 text-white shadow-md text-xs font-bold tabular-nums">
+              <Clock className="w-3.5 h-3.5 text-[#F97316]" />
+              <span>{remainingEta === 0 ? 'Arrived' : `ETA ${remainingEta} min`}</span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-4 kartx-card p-4 text-center">
             <div>
-              <p className="text-xs text-gray-500">Current Status</p>
-              <p className="font-display text-sm font-semibold text-[#1E3A8A] dark:text-blue-400 mt-0.5">
+              <p className="text-xs text-[#6B7280] dark:text-[#94A3B8]">Current Status</p>
+              <p className="font-display text-sm font-bold text-[#1E3A8A] dark:text-[#0EA5E9] mt-0.5">
                 {order.deliveryStatus}
               </p>
             </div>
             <div>
-              <p className="text-xs text-gray-500">Estimated Arrival</p>
-              <p className="font-mono text-sm font-semibold mt-0.5 tabular-nums">
+              <p className="text-xs text-[#6B7280] dark:text-[#94A3B8]">Estimated Arrival</p>
+              <p className="font-mono text-sm font-bold mt-0.5 tabular-nums">
                 {remainingEta === 0 ? 'Arrived' : `${remainingEta} min`}
               </p>
             </div>
             <div>
-              <p className="text-xs text-gray-500">Route Distance</p>
-              <p className="font-mono text-sm font-semibold mt-0.5 tabular-nums">{distanceKm} km</p>
+              <p className="text-xs text-[#6B7280] dark:text-[#94A3B8]">Route Distance</p>
+              <p className="font-mono text-sm font-bold mt-0.5 tabular-nums">{distanceKm} km</p>
             </div>
           </div>
         </div>
 
         {/* Visual Animated Step Timeline */}
-        <aside className="lg:col-span-4 bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-800 rounded-2xl p-6 space-y-6">
-          <h2 className="font-display text-lg font-semibold">Delivery Progress</h2>
+        <aside className="lg:col-span-4 kartx-card p-6 space-y-6">
+          <h2 className="font-display text-lg font-extrabold tracking-tight text-[#1F2937] dark:text-[#F1F5F9]">Delivery Progress</h2>
           <ol className="space-y-4">
             {DELIVERY_STEPS.map((step, idx) => {
               const done = idx <= activeStepIdx;

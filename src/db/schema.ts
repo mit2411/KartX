@@ -310,6 +310,14 @@ export const adminAlerts = pgTable('admin_alerts', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+export const sitePages = pgTable('site_pages', {
+  id: serial('id').primaryKey(),
+  slug: text('slug').notNull().unique(),
+  title: text('title').notNull(),
+  contentHtml: text('content_html').notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
 // Relations
 export const usersRelations = relations(users, ({ many }) => ({
   cartItems: many(cartItems),

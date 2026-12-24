@@ -299,3 +299,41 @@ insert into public.coupons (code, description, discount_percent, max_discount, m
   ('KARTX10', '10% off orders above ₹1,500 (up to ₹750 off).', 10, 750, 1500, '2027-12-31T23:59:59Z', true),
   ('WELCOME20', '20% off orders above ₹2,500 (up to ₹1,200 off).', 20, 1200, 2500, '2027-12-31T23:59:59Z', true)
 on conflict (code) do nothing;
+
+-- 18. Legal & Policy Site Pages (admin-editable CMS table)
+create table if not exists public.site_pages (
+  id bigint generated always as identity primary key,
+  slug text not null unique,
+  title text not null,
+  content_html text not null,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.site_pages enable row level security;
+
+create policy "Public read site_pages" on public.site_pages
+  for select using (true);
+
+create policy "Admin manage site_pages" on public.site_pages
+  for all using (
+    exists (
+      select 1 from public.users u
+      where u.uid = auth.jwt()->>'sub' and u.role = 'admin'
+    )
+  )
+  with check (
+    exists (
+      select 1 from public.users u
+      where u.uid = auth.jwt()->>'sub' and u.role = 'admin'
+    )
+  );
+
+-- Seed 5 Legal & Policy Pages (editable from /admin -> Site Pages)
+insert into public.site_pages (slug, title, content_html) values
+  ('privacy-policy', 'Privacy Policy', '<section id="overview"><h2>1. Information We Collect</h2><p>Kartx collects your name, email, phone, address, and Razorpay payment metadata solely to fulfill orders. Sensitive card and UPI details are handled by Razorpay and never stored on Kartx servers.</p></section>'),
+  ('terms', 'Terms & Conditions', '<section id="overview"><h2>1. Acceptance of Terms</h2><p>By using Kartx, you agree to these terms governed by the laws of India.</p></section>'),
+  ('shipping-policy', 'Shipping Policy', '<section id="overview"><h2>1. Free Delivery Threshold</h2><p>Enjoy FREE standard delivery across India on orders of ₹999 or more, with live OpenStreetMap + OSRM courier tracking.</p></section>'),
+  ('refund-policy', 'Return & Refund Policy', '<section id="overview"><h2>1. Return Window</h2><p>Unused eligible items may be returned within 14 days of delivery. Refunds are credited to the original Razorpay payment method.</p></section>'),
+  ('cookie-policy', 'Cookie Policy', '<section id="overview"><h2>1. Cookies &amp; localStorage</h2><p>Kartx uses cookies and localStorage for authentication, dark mode, currency preferences, and recently viewed products.</p></section>')
+on conflict (slug) do nothing;
+

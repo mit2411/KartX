@@ -18,6 +18,7 @@ import {
   products,
   pushSubscriptions,
   reviews,
+  sitePages,
   stockAlerts,
   trackingSessions,
   users,
@@ -25,6 +26,7 @@ import {
   type OrderItemSnapshot,
   type ShippingAddress,
 } from './schema.ts';
+import { DEFAULT_SITE_PAGES } from '../lib/sitePages.ts';
 import {
   SAMPLE_CATEGORIES,
   SAMPLE_COUPONS,
@@ -82,6 +84,17 @@ export async function ensureCatalogSeeded(): Promise<void> {
           .insert(coupons)
           .values(SAMPLE_COUPONS)
           .onConflictDoNothing({ target: coupons.code });
+
+        await db
+          .insert(sitePages)
+          .values(
+            DEFAULT_SITE_PAGES.map((p) => ({
+              slug: p.slug,
+              title: p.title,
+              contentHtml: p.contentHtml,
+            })),
+          )
+          .onConflictDoNothing({ target: sitePages.slug });
       } catch (error) {
         seedPromise = null;
         console.error('Database seed failed:', error);
@@ -1748,4 +1761,51 @@ export async function adminDeleteProduct(id: number) {
     console.error('Admin delete product failed:', error);
     throw new Error('Unable to delete product.', { cause: error });
   }
+}
+
+export async function listSitePages() {
+  await ensureCatalogSeeded();
+  return db.select().from(sitePages).orderBy(asc(sitePages.id));
+}
+
+export async function getSitePageBySlug(slug: string) {
+  await ensureCatalogSeeded();
+  const [page] = await db.select().from(sitePages).where(eq(sitePages.slug, slug)).limit(1);
+  return page ?? null;
+}
+
+export async function upsertSitePage(data: {
+  slug: string;
+  title: string;
+  contentHtml: string;
+}) {
+  await ensureCatalogSeeded();
+  const now = new Date();
+  const [existing] = await db
+    .select()
+    .from(sitePages)
+    .where(eq(sitePages.slug, data.slug))
+    .limit(1);
+  if (existing) {
+    const [updated] = await db
+      .update(sitePages)
+      .set({
+        title: data.title,
+        contentHtml: data.contentHtml,
+        updatedAt: now,
+      })
+      .where(eq(sitePages.slug, data.slug))
+      .returning();
+    return updated;
+  }
+  const [created] = await db
+    .insert(sitePages)
+    .values({
+      slug: data.slug,
+      title: data.title,
+      contentHtml: data.contentHtml,
+      updatedAt: now,
+    })
+    .returning();
+  return created;
 }

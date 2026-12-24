@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { AnimatePresence } from 'framer-motion';
+import { AmbientBackground } from './components/AmbientBackground.tsx';
 import { ChatWidget } from './components/ChatWidget.tsx';
 import { Footer } from './components/Footer.tsx';
 import { Header } from './components/Header.tsx';
 import { PageTransition } from './components/MotionPrimitives.tsx';
 import { AppProvider, useApp } from './lib/context.tsx';
+import { logOut } from './lib/firebase.ts';
 import { OfflineIndicator } from './lib/pwa.tsx';
 import {
   AddressesPage,
@@ -25,11 +27,10 @@ import {
   ContactPage,
   FaqPage,
   NotFoundPage,
-  PrivacyPage,
-  TermsPage,
 } from './pages/InfoPages.tsx';
 import { OrderConfirmationPage } from './pages/OrderConfirmationPage.tsx';
 import { OrdersPage } from './pages/OrdersPage.tsx';
+import { PolicyPage } from './pages/PolicyPages.tsx';
 import { ProductDetailPage } from './pages/ProductDetailPage.tsx';
 import { TrackingPage } from './pages/TrackingPage.tsx';
 import type { Order } from './types.ts';
@@ -43,21 +44,27 @@ function KartxRouter() {
     authReady,
     guestMode,
     profile,
+    categories,
+    allProducts,
     currency,
     darkMode,
     adminToken,
     toggleCurrency,
     toggleDarkMode,
+    showToast,
   } = useApp();
   const [lastOrder, setLastOrder] = useState<Order | null>(null);
 
   // First-visit dedicated Login/Signup landing page (with Continue as Guest option)
   if (authReady && !firebaseUser && !guestMode && path === '/') {
     return (
-      <>
-        <LoginPage isLanding />
+      <div className="relative min-h-screen">
+        <AmbientBackground />
+        <div className="relative z-10">
+          <LoginPage isLanding />
+        </div>
         <OfflineIndicator />
-      </>
+      </div>
     );
   }
 
@@ -112,49 +119,56 @@ function KartxRouter() {
     if (path === '/contact') return <ContactPage />;
     if (path === '/about') return <AboutPage />;
     if (path === '/faq') return <FaqPage />;
-    if (path === '/privacy') return <PrivacyPage />;
-    if (path === '/terms') return <TermsPage />;
+    if (path === '/privacy-policy' || path === '/privacy') {
+      return <PolicyPage slug="privacy-policy" />;
+    }
+    if (path === '/terms') return <PolicyPage slug="terms" />;
+    if (path === '/shipping-policy') return <PolicyPage slug="shipping-policy" />;
+    if (path === '/refund-policy') return <PolicyPage slug="refund-policy" />;
+    if (path === '/cookie-policy') return <PolicyPage slug="cookie-policy" />;
     if (path === '/admin') return <AdminPage />;
 
     return <NotFoundPage />;
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F9FAFB] dark:bg-[#0B1220] text-[#1F2937] dark:text-[#E5E7EB]">
-      <Header
-        currentPath={path}
-        cartCount={cartCount}
-        isSignedIn={Boolean(firebaseUser)}
-        onNavigate={navigate}
-      />
+    <div className="relative min-h-screen flex flex-col text-[#1F2937] dark:text-[#F1F5F9] transition-colors duration-300">
+      <AmbientBackground />
+      <div className="relative z-10 flex flex-col flex-1">
+        <Header
+          currentPath={path}
+          cartCount={cartCount}
+          isSignedIn={Boolean(firebaseUser)}
+          userName={profile?.displayName ?? firebaseUser?.displayName ?? firebaseUser?.email}
+          categories={categories}
+          products={allProducts}
+          currency={currency}
+          darkMode={darkMode}
+          onToggleDarkMode={toggleDarkMode}
+          onSignOut={async () => {
+            await logOut();
+            showToast('Signed out.', 'info');
+            navigate('/login');
+          }}
+          onNavigate={navigate}
+          onToast={showToast}
+        />
 
-      {/* Non-sticky mobile secondary navigation keeping Top Bar single-row */}
-      <nav
-        aria-label="Mobile navigation"
-        className="md:hidden border-b border-gray-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] px-4 py-2.5 flex items-center gap-6 text-sm font-medium text-gray-600 dark:text-slate-300 overflow-x-auto"
-      >
-        <button type="button" onClick={() => navigate('/shop')} className="whitespace-nowrap shrink-0 cursor-pointer">Shop</button>
-        <button type="button" onClick={() => navigate('/orders')} className="whitespace-nowrap shrink-0 cursor-pointer">Orders</button>
-        <button type="button" onClick={() => navigate('/help-center')} className="whitespace-nowrap shrink-0 cursor-pointer">Help Center</button>
-        <button type="button" onClick={() => navigate(firebaseUser ? '/profile' : '/login')} className="whitespace-nowrap shrink-0 cursor-pointer">
-          {firebaseUser ? 'Account' : 'Sign In'}
-        </button>
-      </nav>
+        <main className="flex-1">
+          <AnimatePresence mode="wait">
+            <PageTransition routeKey={path}>{renderPage()}</PageTransition>
+          </AnimatePresence>
+        </main>
 
-      <main className="flex-1">
-        <AnimatePresence mode="wait">
-          <PageTransition routeKey={path}>{renderPage()}</PageTransition>
-        </AnimatePresence>
-      </main>
-
-      <Footer
-        currency={currency}
-        darkMode={darkMode}
-        isAdmin={profile?.role === 'admin' || Boolean(adminToken)}
-        onToggleCurrency={toggleCurrency}
-        onToggleDarkMode={toggleDarkMode}
-        onNavigate={navigate}
-      />
+        <Footer
+          currency={currency}
+          darkMode={darkMode}
+          isAdmin={profile?.role === 'admin' || Boolean(adminToken)}
+          onToggleCurrency={toggleCurrency}
+          onToggleDarkMode={toggleDarkMode}
+          onNavigate={navigate}
+        />
+      </div>
 
       <ChatWidget onNavigate={navigate} />
       <OfflineIndicator />

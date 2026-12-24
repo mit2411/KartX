@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { motion } from 'framer-motion';
 import { Headphones, Mic, Phone, PhoneOff, Play, Send, Square, Ticket } from 'lucide-react';
 import { Breadcrumbs } from '../components/Breadcrumbs.tsx';
+import { AudioWaveform } from '../components/MotionPrimitives.tsx';
 import { useApp } from '../lib/context.tsx';
 import { auth, authFetch } from '../lib/firebase.ts';
 import { formatDateTime } from '../lib/format.ts';
@@ -254,14 +255,19 @@ export function HelpCenterPage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
         {/* Send Support Ticket Form */}
-        <section className="bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-800 rounded-2xl p-6 space-y-5">
-          <div className="flex items-center gap-2.5">
-            <Ticket className="w-5 h-5 text-[#1E3A8A] dark:text-blue-400" />
-            <h2 className="font-display text-xl font-bold">Send a Message</h2>
+        <section className="kartx-card p-6 sm:p-7 space-y-5">
+          <div className="flex items-center gap-3">
+            <span className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#1E3A8A] to-indigo-600 text-white flex items-center justify-center shadow-sm">
+              <Ticket className="w-5 h-5" />
+            </span>
+            <div>
+              <h2 className="font-display text-xl font-extrabold tracking-tight text-[#1F2937] dark:text-[#F1F5F9]">Send a Message</h2>
+              <p className="text-xs text-[#6B7280] dark:text-[#94A3B8]">Replies delivered directly to your inbox</p>
+            </div>
           </div>
           <form onSubmit={handleSubmitTicket} className="space-y-4">
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-gray-600 dark:text-slate-300">
+              <label className="text-xs font-semibold text-[#6B7280] dark:text-[#94A3B8]">
                 Subject
               </label>
               <input
@@ -271,11 +277,11 @@ export function HelpCenterPage() {
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
                 placeholder="e.g. Delivery update for my recent order"
-                className="w-full px-3.5 py-2.5 text-sm bg-gray-50 dark:bg-slate-800 border border-gray-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]"
+                className="kartx-input w-full px-3.5 py-2.5 text-sm"
               />
             </div>
             <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-gray-600 dark:text-slate-300">
+              <label className="text-xs font-semibold text-[#6B7280] dark:text-[#94A3B8]">
                 Message
               </label>
               <textarea
@@ -286,13 +292,13 @@ export function HelpCenterPage() {
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
                 placeholder="Tell us how we can help you today..."
-                className="w-full px-3.5 py-2.5 text-sm bg-gray-50 dark:bg-slate-800 border border-gray-300 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]"
+                className="kartx-input w-full px-3.5 py-2.5 text-sm"
               />
             </div>
             <button
               type="submit"
               disabled={submitting}
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#1E3A8A] hover:bg-[#1E40AF] rounded-lg cursor-pointer disabled:opacity-60"
+              className="kartx-btn-primary inline-flex items-center gap-2 px-5 py-2.5 text-sm font-bold"
             >
               <Send className="w-4 h-4" />
               <span>{submitting ? 'Sending Ticket…' : 'Submit Ticket'}</span>
@@ -301,22 +307,27 @@ export function HelpCenterPage() {
         </section>
 
         {/* Call Support with Automatic MediaRecorder Recording */}
-        <section className="bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-800 rounded-2xl p-6 space-y-5">
-          <div className="flex items-center gap-2.5">
-            <Phone className="w-5 h-5 text-[#F97316]" />
-            <h2 className="font-display text-xl font-bold">Call Support</h2>
+        <section className="kartx-card p-6 sm:p-7 space-y-5">
+          <div className="flex items-center gap-3">
+            <span className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#F97316] to-amber-500 text-white flex items-center justify-center shadow-sm">
+              <Phone className="w-5 h-5" />
+            </span>
+            <div>
+              <h2 className="font-display text-xl font-extrabold tracking-tight text-[#1F2937] dark:text-[#F1F5F9]">Call Support</h2>
+              <p className="text-xs text-[#6B7280] dark:text-[#94A3B8]">Automatic call recording &amp; replay</p>
+            </div>
           </div>
-          <p className="text-sm text-gray-600 dark:text-slate-400 leading-relaxed">
+          <p className="text-sm text-[#6B7280] dark:text-[#94A3B8] leading-relaxed">
             Record a voice support request directly in your browser. When you hang up, the audio is
             saved automatically so you and our support team can review it anytime.
           </p>
 
-          <div className="rounded-2xl bg-gray-50 dark:bg-slate-800/70 border border-gray-200 dark:border-slate-700 p-6 flex flex-col items-center text-center gap-4">
+          <div className="rounded-2xl bg-[#F9FAFB] dark:bg-[#0F172A] border border-[#E5E7EB] dark:border-[#334155] p-6 flex flex-col items-center text-center gap-4">
             <div
-              className={`w-16 h-16 rounded-full flex items-center justify-center transition-colors ${
+              className={`w-16 h-16 rounded-full flex items-center justify-center transition-all ${
                 inCall
-                  ? 'bg-red-500 text-white shadow-lg shadow-red-500/30'
-                  : 'bg-[#1E3A8A] text-white'
+                  ? 'bg-gradient-to-br from-red-500 to-rose-600 text-white shadow-lg shadow-red-500/35'
+                  : 'bg-gradient-to-br from-[#1E3A8A] to-indigo-600 text-white shadow-md'
               }`}
             >
               {inCall ? (
@@ -331,17 +342,20 @@ export function HelpCenterPage() {
               )}
             </div>
 
-            <div className="space-y-1">
-              <p className="font-mono text-2xl font-bold tabular-nums">
+            <div className="space-y-2 flex flex-col items-center">
+              <p className="font-mono text-3xl font-bold tabular-nums text-[#1F2937] dark:text-[#F1F5F9]">
                 {formatTimer(callSeconds)}
               </p>
-              <p className="text-xs text-gray-500 dark:text-slate-400">
+              <div className="my-1">
+                <AudioWaveform active={inCall} />
+              </div>
+              <p className="text-xs text-[#6B7280] dark:text-[#94A3B8]">
                 {callStatus ?? 'Ready to connect · Auto-recording enabled'}
               </p>
             </div>
 
             {micDenied && (
-              <p className="text-xs text-red-600 dark:text-red-400">
+              <p className="text-xs text-[#DC2626] dark:text-red-400 font-medium">
                 Allow microphone access in your browser bar to record a voice call.
               </p>
             )}
@@ -350,7 +364,7 @@ export function HelpCenterPage() {
               <button
                 type="button"
                 onClick={endCall}
-                className="inline-flex items-center gap-2 px-6 py-2.5 text-sm font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg cursor-pointer"
+                className="inline-flex items-center gap-2 px-6 py-2.5 text-sm font-bold text-white bg-[#DC2626] hover:bg-red-700 rounded-[10px] cursor-pointer transition-colors"
               >
                 <PhoneOff className="w-4 h-4" />
                 <span>End &amp; Save Recording</span>
@@ -360,7 +374,7 @@ export function HelpCenterPage() {
                 type="button"
                 disabled={uploadingAudio}
                 onClick={startCall}
-                className="inline-flex items-center gap-2 px-6 py-2.5 text-sm font-semibold text-white bg-[#F97316] hover:bg-[#EA580C] rounded-lg cursor-pointer disabled:opacity-60"
+                className="kartx-btn-accent inline-flex items-center gap-2 px-6 py-2.5 text-sm font-bold"
               >
                 {uploadingAudio ? <Square className="w-4 h-4" /> : <Phone className="w-4 h-4" />}
                 <span>{uploadingAudio ? 'Saving Recording…' : 'Start Support Call'}</span>

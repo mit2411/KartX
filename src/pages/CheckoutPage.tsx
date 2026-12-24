@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import { CheckCircle2, Gift, Lock, X, XCircle } from 'lucide-react';
 import { Breadcrumbs } from '../components/Breadcrumbs.tsx';
 import { geocodeAddressNominatim } from '../components/MapComponents.tsx';
@@ -440,14 +441,14 @@ export function CheckoutPage({ onConfirmed }: { onConfirmed: (order: Order) => v
           <button
             type="submit"
             disabled={submitting}
-            className="w-full inline-flex items-center justify-center gap-2 py-3.5 px-6 text-sm font-semibold text-white bg-[#1E3A8A] hover:bg-[#1E40AF] rounded-lg cursor-pointer"
+            className="kartx-btn-accent w-full inline-flex items-center justify-center gap-2 py-4 px-6 text-sm sm:text-base font-bold"
           >
             <Lock className="w-4 h-4" />
-            <span>{submitting ? 'Creating Order...' : `Pay ${formatMoney(grandTotal, currency)}`}</span>
+            <span>{submitting ? 'Creating Order...' : `Pay Securely · ${formatMoney(grandTotal, currency)}`}</span>
           </button>
         </form>
 
-        <aside className="lg:col-span-5 bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-800 rounded-2xl p-6 space-y-4 lg:sticky lg:top-24">
+        <aside className="lg:col-span-5 kartx-card p-6 space-y-4 lg:sticky lg:top-28">
           <h2 className="font-display text-lg font-semibold">Order Summary</h2>
           <ul className="divide-y divide-gray-100 dark:divide-slate-800">
             {cartItems.map((i) => (
@@ -493,70 +494,87 @@ export function CheckoutPage({ onConfirmed }: { onConfirmed: (order: Order) => v
         </aside>
       </div>
 
-      {demoModal && (
-        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl shadow-xl overflow-hidden">
-            <div className="bg-[#1E3A8A] text-white px-6 py-5 flex items-start justify-between">
-              <div>
-                <p className="text-xs text-blue-200">Razorpay Test Checkout</p>
-                <p className="font-display text-lg font-bold">Kartx</p>
-                <p className="font-mono text-sm mt-1 tabular-nums">{formatMoney(demoModal.amountPaise / 100, currency)}</p>
-              </div>
-              <button
-                type="button"
-                onClick={async () => {
-                  await updateStatus(demoModal.order.id, 'cancelled');
-                  setDemoModal(null);
-                }}
-                className="p-1 text-blue-200 hover:text-white cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="p-6 space-y-4">
-              <p className="text-xs text-gray-600 dark:text-slate-300">
-                Reference <span className="font-mono">{demoModal.razorpayOrderId}</span>. Uses the
-                exact server-side HMAC-SHA256 verification endpoint.
-              </p>
-              <button
-                type="button"
-                disabled={demoBusy}
-                onClick={handleDemoPay}
-                className="w-full py-3 text-sm font-semibold text-white bg-[#16A34A] hover:bg-green-700 rounded-lg inline-flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>{demoBusy ? 'Verifying...' : 'Pay & Verify Signature'}</span>
-              </button>
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
+      <AnimatePresence>
+        {demoModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.92, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 12 }}
+              transition={{ type: 'spring', stiffness: 380, damping: 28 }}
+              className="w-full max-w-md bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-[#334155] rounded-2xl shadow-2xl overflow-hidden"
+            >
+              <div className="bg-gradient-to-r from-[#1E3A8A] to-indigo-700 text-white px-6 py-5 flex items-start justify-between">
+                <div>
+                  <p className="text-xs text-blue-200 font-medium">Razorpay Test Checkout</p>
+                  <p className="font-display text-lg font-extrabold tracking-tight">Kartx</p>
+                  <p className="font-mono text-sm mt-1 tabular-nums">{formatMoney(demoModal.amountPaise / 100, currency)}</p>
+                </div>
+                <motion.button
+                  whileHover={{ rotate: 90 }}
+                  transition={{ duration: 0.18 }}
                   type="button"
-                  disabled={demoBusy}
-                  onClick={async () => {
-                    await updateStatus(demoModal.order.id, 'failed');
-                    setDemoModal(null);
-                    setError('Payment marked failed.');
-                  }}
-                  className="py-2.5 text-xs font-medium text-red-700 border border-red-200 rounded-lg cursor-pointer"
-                >
-                  Simulate Failure
-                </button>
-                <button
-                  type="button"
-                  disabled={demoBusy}
                   onClick={async () => {
                     await updateStatus(demoModal.order.id, 'cancelled');
                     setDemoModal(null);
-                    showToast('Payment cancelled.', 'info');
                   }}
-                  className="py-2.5 text-xs font-medium border border-gray-300 rounded-lg cursor-pointer"
+                  className="p-1.5 rounded-lg text-blue-200 hover:text-white hover:bg-white/15 cursor-pointer"
                 >
-                  Cancel
-                </button>
+                  <X className="w-5 h-5" />
+                </motion.button>
               </div>
-            </div>
-          </div>
-        </div>
-      )}
+              <div className="p-6 space-y-4">
+                <p className="text-xs text-[#6B7280] dark:text-[#94A3B8] leading-relaxed">
+                  Reference <span className="font-mono font-semibold text-[#1F2937] dark:text-slate-200">{demoModal.razorpayOrderId}</span>. Uses the
+                  exact server-side HMAC-SHA256 verification endpoint.
+                </p>
+                <button
+                  type="button"
+                  disabled={demoBusy}
+                  onClick={handleDemoPay}
+                  className="w-full py-3 text-sm font-bold text-white bg-[#16A34A] hover:bg-green-700 rounded-[10px] inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>{demoBusy ? 'Verifying...' : 'Pay & Verify Signature'}</span>
+                </button>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    disabled={demoBusy}
+                    onClick={async () => {
+                      await updateStatus(demoModal.order.id, 'failed');
+                      setDemoModal(null);
+                      setError('Payment marked failed.');
+                    }}
+                    className="py-2.5 text-xs font-semibold text-[#DC2626] border border-red-200 dark:border-red-900/50 rounded-[10px] hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer transition-colors"
+                  >
+                    Simulate Failure
+                  </button>
+                  <button
+                    type="button"
+                    disabled={demoBusy}
+                    onClick={async () => {
+                      await updateStatus(demoModal.order.id, 'cancelled');
+                      setDemoModal(null);
+                      showToast('Payment cancelled.', 'info');
+                    }}
+                    className="kartx-btn-secondary py-2.5 text-xs font-semibold"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

@@ -14,16 +14,35 @@ import {
   YAxis,
 } from 'recharts';
 import {
+  Activity,
+  AlertTriangle,
   ArrowUpDown,
+  BarChart3,
   Bell,
+  FileText,
+  Heart,
+  HelpCircle,
+  IndianRupee,
   Lock,
   MapPin,
+  MessageSquare,
+  Mic,
+  Package,
   Play,
   Search,
   ShieldAlert,
+  ShoppingBag,
+  ShoppingCart,
+  Star,
+  Tag,
+  Ticket,
   Trash2,
+  Truck,
+  Users,
 } from 'lucide-react';
+import { AdminSitePagesEditor } from '../components/AdminSitePagesEditor.tsx';
 import { Breadcrumbs } from '../components/Breadcrumbs.tsx';
+import { AnimatedNumber } from '../components/MotionPrimitives.tsx';
 import { useApp } from '../lib/context.tsx';
 import { auth } from '../lib/firebase.ts';
 import { formatDateTime, formatINR } from '../lib/format.ts';
@@ -131,7 +150,8 @@ type TabKey =
   | 'message_logs'
   | 'tracking_sessions'
   | 'admin_alerts'
-  | 'qa';
+  | 'qa'
+  | 'site_pages';
 
 const CHART_COLORS = ['#1E3A8A', '#F97316', '#16A34A', '#3B82F6', '#6366F1'];
 
@@ -571,32 +591,33 @@ export function AdminPage() {
     }
   };
 
-  const tabs: Array<{ key: TabKey; label: string }> = [
-    { key: 'analytics', label: 'Analytics' },
-    { key: 'users', label: 'Users' },
-    { key: 'products', label: 'Products' },
-    { key: 'orders', label: 'Orders' },
-    { key: 'order_tracking', label: 'Order Tracking' },
-    { key: 'cart', label: 'Cart' },
-    { key: 'wishlist', label: 'Wishlist' },
-    { key: 'reviews', label: 'Reviews' },
-    { key: 'coupons', label: 'Coupons' },
-    { key: 'notifications', label: 'Notifications' },
-    { key: 'help_tickets', label: 'Help Tickets' },
-    { key: 'call_recordings', label: 'Call Recordings' },
-    { key: 'message_logs', label: 'Message Logs' },
-    { key: 'tracking_sessions', label: 'Tracking Sessions' },
-    { key: 'admin_alerts', label: 'Admin Alerts' },
-    { key: 'qa', label: 'Q&A' },
+  const tabs: Array<{ key: TabKey; label: string; icon: typeof BarChart3 }> = [
+    { key: 'analytics', label: 'Analytics', icon: BarChart3 },
+    { key: 'users', label: 'Users', icon: Users },
+    { key: 'products', label: 'Products', icon: Package },
+    { key: 'orders', label: 'Orders', icon: ShoppingBag },
+    { key: 'order_tracking', label: 'Order Tracking', icon: Truck },
+    { key: 'cart', label: 'Cart', icon: ShoppingCart },
+    { key: 'wishlist', label: 'Wishlist', icon: Heart },
+    { key: 'reviews', label: 'Reviews', icon: Star },
+    { key: 'coupons', label: 'Coupons', icon: Tag },
+    { key: 'notifications', label: 'Notifications', icon: Bell },
+    { key: 'help_tickets', label: 'Help Tickets', icon: Ticket },
+    { key: 'call_recordings', label: 'Call Recordings', icon: Mic },
+    { key: 'message_logs', label: 'Message Logs', icon: MessageSquare },
+    { key: 'tracking_sessions', label: 'Tracking Sessions', icon: Activity },
+    { key: 'admin_alerts', label: 'Admin Alerts', icon: ShieldAlert },
+    { key: 'qa', label: 'Q&A', icon: HelpCircle },
+    { key: 'site_pages', label: 'Site Pages', icon: FileText },
   ];
 
   return (
-    <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-8">
+    <div className="max-w-[1320px] mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <Breadcrumbs items={[{ label: 'Admin Dashboard' }]} onNavigate={navigate} />
-          <h1 className="font-display text-3xl font-bold">Kartx Admin Portal</h1>
-          <p className="mt-1 text-sm text-gray-600 dark:text-slate-400">
+          <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-[#1F2937] dark:text-[#F1F5F9]">Kartx Admin Portal</h1>
+          <p className="mt-1 text-sm text-[#6B7280] dark:text-[#94A3B8]">
             Live analytics, real-time alerts, automated comms logs, Help Center tickets, and all database tables.
           </p>
         </div>
@@ -671,52 +692,88 @@ export function AdminPage() {
         </div>
       </div>
 
-      <div className="flex gap-1 p-1 bg-gray-100 dark:bg-slate-800 rounded-xl overflow-x-auto">
-        {tabs.map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            onClick={() => setTab(t.key)}
-            className={`px-3.5 py-2 text-xs font-semibold rounded-lg whitespace-nowrap cursor-pointer transition-colors ${
-              tab === t.key
-                ? 'bg-white dark:bg-slate-900 text-[#1E3A8A] dark:text-white shadow-sm'
-                : 'text-gray-600 dark:text-slate-400'
-            }`}
-          >
-            {t.label}
-            {t.key === 'admin_alerts' && unreadAlertsCount > 0 ? ` (${unreadAlertsCount})` : ''}
-          </button>
-        ))}
-      </div>
+      <div className="grid grid-cols-1 lg:grid-cols-[230px_minmax(0,1fr)] gap-6 items-start">
+        {/* Responsive Sidebar (horizontal scroll on mobile, sticky rail on desktop) */}
+        <aside className="lg:sticky lg:top-28 kartx-card p-2 flex lg:flex-col gap-1 overflow-x-auto no-scrollbar">
+          {tabs.map((t) => {
+            const Icon = t.icon;
+            const active = tab === t.key;
+            return (
+              <button
+                key={t.key}
+                type="button"
+                onClick={() => setTab(t.key)}
+                className={`flex items-center justify-between gap-2.5 px-3.5 py-2.5 text-xs font-semibold rounded-[10px] whitespace-nowrap cursor-pointer transition-all shrink-0 text-left ${
+                  active
+                    ? 'bg-gradient-to-r from-[#1E3A8A] to-indigo-600 text-white shadow-sm'
+                    : 'text-[#6B7280] dark:text-[#94A3B8] hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-[#1F2937] dark:hover:text-white'
+                }`}
+              >
+                <span className="inline-flex items-center gap-2.5">
+                  <Icon className={`w-4 h-4 shrink-0 ${active ? 'text-[#F97316]' : ''}`} />
+                  <span>{t.label}</span>
+                </span>
+                {t.key === 'admin_alerts' && unreadAlertsCount > 0 && (
+                  <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold tabular-nums ${active ? 'bg-[#F97316] text-white' : 'bg-[#F97316]/15 text-[#F97316]'}`}>
+                    {unreadAlertsCount}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </aside>
 
+        <div className="min-w-0 space-y-6">
       {loading || !data ? (
         <div className="h-64 rounded-2xl skeleton-shimmer" />
       ) : (
         <>
           {tab === 'analytics' && (
-            <div className="space-y-8">
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-800 rounded-xl p-5">
-                  <p className="text-xs text-gray-500">Verified Revenue</p>
-                  <p className="mt-1 font-mono text-2xl font-bold text-[#1E3A8A] dark:text-blue-400 tabular-nums">
-                    {formatINR(data.summary.totalRevenue)}
-                  </p>
+            <div className="space-y-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                <div className="kartx-card p-5 flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-semibold text-[#6B7280] dark:text-[#94A3B8]">Verified Revenue</p>
+                    <p className="mt-1.5 font-display text-2xl font-extrabold text-[#1E3A8A] dark:text-[#0EA5E9] tabular-nums">
+                      {formatINR(data.summary.totalRevenue)}
+                    </p>
+                  </div>
+                  <span className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#1E3A8A] to-indigo-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                    <IndianRupee className="w-5 h-5" />
+                  </span>
                 </div>
-                <div className="bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-800 rounded-xl p-5">
-                  <p className="text-xs text-gray-500">Orders (Paid / Total)</p>
-                  <p className="mt-1 font-mono text-2xl font-bold tabular-nums">
-                    {data.summary.paidOrders} / {data.summary.totalOrders}
-                  </p>
+                <div className="kartx-card p-5 flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-semibold text-[#6B7280] dark:text-[#94A3B8]">Orders (Paid / Total)</p>
+                    <p className="mt-1.5 font-display text-2xl font-extrabold tabular-nums text-[#1F2937] dark:text-[#F1F5F9]">
+                      <AnimatedNumber value={data.summary.paidOrders} /> / <AnimatedNumber value={data.summary.totalOrders} />
+                    </p>
+                  </div>
+                  <span className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#16A34A] to-emerald-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                    <ShoppingBag className="w-5 h-5" />
+                  </span>
                 </div>
-                <div className="bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-800 rounded-xl p-5">
-                  <p className="text-xs text-gray-500">Registered Users</p>
-                  <p className="mt-1 font-mono text-2xl font-bold tabular-nums">{data.summary.totalUsers}</p>
+                <div className="kartx-card p-5 flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-semibold text-[#6B7280] dark:text-[#94A3B8]">Registered Users</p>
+                    <p className="mt-1.5 font-display text-2xl font-extrabold tabular-nums text-[#1F2937] dark:text-[#F1F5F9]">
+                      <AnimatedNumber value={data.summary.totalUsers} />
+                    </p>
+                  </div>
+                  <span className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#0EA5E9] to-blue-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+                    <Users className="w-5 h-5" />
+                  </span>
                 </div>
-                <div className="bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-800 rounded-xl p-5">
-                  <p className="text-xs text-gray-500">Low Stock / Unread Alerts</p>
-                  <p className="mt-1 font-mono text-2xl font-bold text-[#F97316] tabular-nums">
-                    {data.summary.lowStockCount} / {unreadAlertsCount}
-                  </p>
+                <div className="kartx-card p-5 flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-semibold text-[#6B7280] dark:text-[#94A3B8]">Low Stock / Alerts</p>
+                    <p className="mt-1.5 font-display text-2xl font-extrabold text-[#F97316] tabular-nums">
+                      <AnimatedNumber value={data.summary.lowStockCount} /> / <AnimatedNumber value={unreadAlertsCount} />
+                    </p>
+                  </div>
+                  <span className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#F97316] to-amber-500 text-white flex items-center justify-center shrink-0 shadow-sm">
+                    <AlertTriangle className="w-5 h-5" />
+                  </span>
                 </div>
               </div>
 
@@ -1162,8 +1219,18 @@ export function AdminPage() {
               )}
             </div>
           )}
+
+          {tab === 'site_pages' && (
+            <AdminSitePagesEditor
+              adminFetch={adminFetch}
+              onNavigate={navigate}
+              showToast={showToast}
+            />
+          )}
         </>
       )}
+        </div>
+      </div>
     </div>
   );
 }

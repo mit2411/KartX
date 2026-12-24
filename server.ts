@@ -25,6 +25,7 @@ import {
   getCartForUser,
   getOrderForUserById,
   getProductById,
+  getSitePageBySlug,
   getTrackingByTrackingId,
   getUserByUid,
   getWishlistForUser,
@@ -39,6 +40,7 @@ import {
   listQuestionsForProduct,
   listRecentReviews,
   listReviewsForProduct,
+  listSitePages,
   markAdminAlertRead,
   markAllAdminAlertsRead,
   markAllNotificationsRead,
@@ -56,6 +58,7 @@ import {
   updatePendingOrderStatus,
   updateReview,
   updateUserProfile,
+  upsertSitePage,
   upsertUserProfile,
   validateCouponCode,
 } from './src/db/repository.ts';
@@ -1728,6 +1731,61 @@ app.post('/api/admin/alerts/read-all', requireAdminAccess, async (_req: AuthRequ
     res.json({ ok: true });
   } catch (error) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to mark alerts read.' });
+  }
+});
+
+// Legal & Policy Site Pages (public read, admin write)
+app.get('/api/site-pages', async (_req: Request, res: Response) => {
+  try {
+    const pages = await listSitePages();
+    res.json({ pages });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to load site pages.' });
+  }
+});
+
+app.get('/api/site-pages/:slug', async (req: Request, res: Response) => {
+  const slug = String(req.params['slug'] ?? '').trim().toLowerCase();
+  if (!/^[a-z0-9-]+$/.test(slug)) {
+    res.status(400).json({ error: 'Invalid page slug.' });
+    return;
+  }
+  try {
+    const page = await getSitePageBySlug(slug);
+    if (!page) {
+      res.status(404).json({ error: 'Policy page not found.' });
+      return;
+    }
+    res.json({ page });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to load policy page.' });
+  }
+});
+
+app.put('/api/admin/site-pages/:slug', requireAdminAccess, async (req: AuthRequest, res: Response) => {
+  const slug = String(req.params['slug'] ?? '').trim().toLowerCase();
+  if (!/^[a-z0-9-]+$/.test(slug)) {
+    res.status(400).json({ error: 'Invalid page slug.' });
+    return;
+  }
+  const schema = z.object({
+    title: z.string().trim().min(2).max(160),
+    contentHtml: z.string().trim().min(10).max(80000),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid page content.' });
+    return;
+  }
+  try {
+    const page = await upsertSitePage({
+      slug,
+      title: parsed.data.title,
+      contentHtml: parsed.data.contentHtml,
+    });
+    res.json({ page });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to save policy page.' });
   }
 });
 

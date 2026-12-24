@@ -1,14 +1,13 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Award, Copy, LogOut, Mail, Phone, Shield } from 'lucide-react';
-import type { ConfirmationResult, RecaptchaVerifier } from 'firebase/auth';
+import { useEffect, useState, type FormEvent } from 'react';
+import { motion } from 'framer-motion';
+import { Award, CheckCircle2, Copy, LogOut, Mail, Shield, ShoppingBag, Truck } from 'lucide-react';
 import { Breadcrumbs } from '../components/Breadcrumbs.tsx';
 import { useApp } from '../lib/context.tsx';
 import {
   authFetch,
-  createPhoneRecaptcha,
   logOut,
   resetPassword,
-  sendPhoneOtp,
+  signInWithApple,
   signInWithEmail,
   signInWithGoogle,
   signUpWithEmail,
@@ -18,12 +17,10 @@ import type { UserProfile } from '../types.ts';
 
 export function LoginPage({ isLanding = false }: { isLanding?: boolean }) {
   const { firebaseUser, navigate, setProfile, refreshCart, showToast, continueAsGuest } = useApp();
-  const [tab, setTab] = useState<'google' | 'phone' | 'email'>('google');
-  const [busy, setBusy] = useState(false);
+  const [busyProvider, setBusyProvider] = useState<'google' | 'apple' | 'email' | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
 
-  // Extra signup fields — ALL saved to database
+  // Extra signup fields — ALL saved to database (phone is optional contact info only)
   const [isSignUp, setIsSignUp] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -32,28 +29,18 @@ export function LoginPage({ isLanding = false }: { isLanding?: boolean }) {
   const [addressExtra, setAddressExtra] = useState('');
   const [referralExtra, setReferralExtra] = useState('');
 
-  // Phone OTP
-  const [phoneInput, setPhoneInput] = useState('+91');
-  const [otpCode, setOtpCode] = useState('');
-  const [confirmation, setConfirmation] = useState<ConfirmationResult | null>(null);
-  const recaptchaRef = useRef<RecaptchaVerifier | null>(null);
-
   useEffect(() => {
     if (firebaseUser) navigate('/profile');
   }, [firebaseUser, navigate]);
 
-  useEffect(() => {
-    return () => {
-      recaptchaRef.current?.clear();
-      recaptchaRef.current = null;
-    };
-  }, []);
+  const busy = busyProvider !== null;
 
   const syncAllUserDetails = async (extras: {
     displayName?: string;
     phone?: string;
     email?: string;
     address?: string;
+    avatarUrl?: string;
     referredByCode?: string;
   }) => {
     const res = await authFetch('/api/auth/sync', {
@@ -69,73 +56,52 @@ export function LoginPage({ isLanding = false }: { isLanding?: boolean }) {
 
   const handleGoogle = async () => {
     setError(null);
-    setBusy(true);
+    setBusyProvider('google');
     try {
       const cred = await signInWithGoogle();
       await syncAllUserDetails({
         displayName: cred.user.displayName ?? undefined,
         email: cred.user.email ?? undefined,
-        phone: cred.user.phoneNumber ?? undefined,
+        avatarUrl: cred.user.photoURL ?? undefined,
         referredByCode: referralExtra.trim() || undefined,
       });
       showToast('Signed in with Google!', 'success');
       navigate('/');
     } catch (err) {
-      setError(formatAuthError(err));
+      const msg = formatAuthError(err, 'google');
+      setError(msg);
+      showToast(msg, 'error');
     } finally {
-      setBusy(false);
+      setBusyProvider(null);
     }
   };
 
-  const handleSendOtp = async (e: FormEvent) => {
-    e.preventDefault();
+  const handleApple = async () => {
     setError(null);
-    setMessage(null);
-    setBusy(true);
+    setBusyProvider('apple');
     try {
-      if (!recaptchaRef.current) {
-        recaptchaRef.current = createPhoneRecaptcha('kartx-recaptcha');
-      }
-      const clean = phoneInput.trim().replace(/\s+/g, '');
-      const result = await sendPhoneOtp(clean, recaptchaRef.current);
-      setConfirmation(result);
-      setMessage(`OTP sent to ${clean}`);
-    } catch (err) {
-      setError(formatAuthError(err));
-      recaptchaRef.current?.clear();
-      recaptchaRef.current = null;
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleVerifyOtp = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!confirmation) return;
-    setError(null);
-    setBusy(true);
-    try {
-      const cred = await confirmation.confirm(otpCode.trim());
+      const cred = await signInWithApple();
       await syncAllUserDetails({
-        displayName: fullName.trim() || cred.user.displayName || undefined,
-        phone: cred.user.phoneNumber ?? phoneInput.trim(),
-        email: email.trim() || cred.user.email || undefined,
-        address: addressExtra.trim() || undefined,
+        displayName: cred.user.displayName ?? undefined,
+        email: cred.user.email ?? undefined,
+        avatarUrl: cred.user.photoURL ?? undefined,
         referredByCode: referralExtra.trim() || undefined,
       });
-      showToast('Phone verified! Account details saved.', 'success');
+      showToast('Signed in with Apple!', 'success');
       navigate('/');
     } catch (err) {
-      setError(formatAuthError(err));
+      const msg = formatAuthError(err, 'apple');
+      setError(msg);
+      showToast(msg, 'error');
     } finally {
-      setBusy(false);
+      setBusyProvider(null);
     }
   };
 
   const handleEmailSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    setBusy(true);
+    setBusyProvider('email');
     try {
       if (isSignUp) {
         const cred = await signUpWithEmail(email.trim(), password, fullName.trim());
@@ -152,259 +118,255 @@ export function LoginPage({ isLanding = false }: { isLanding?: boolean }) {
         await syncAllUserDetails({
           email: cred.user.email ?? email.trim(),
           displayName: cred.user.displayName ?? undefined,
+          avatarUrl: cred.user.photoURL ?? undefined,
         });
         showToast('Welcome back to Kartx!', 'success');
       }
       navigate('/');
     } catch (err) {
-      setError(formatAuthError(err));
+      const msg = formatAuthError(err, 'email');
+      setError(msg);
+      showToast(msg, 'error');
     } finally {
-      setBusy(false);
+      setBusyProvider(null);
     }
   };
 
   return (
-    <div className={isLanding ? 'min-h-screen flex flex-col justify-center items-center px-4 py-12 kartx-hero-glow bg-[#F9FAFB] dark:bg-[#0B1220]' : 'max-w-[480px] mx-auto px-4 sm:px-6 py-10 sm:py-14'}>
-      {!isLanding ? (
-        <Breadcrumbs items={[{ label: isSignUp ? 'Create Account' : 'Sign In' }]} onNavigate={navigate} />
-      ) : (
-        <div className="text-center mb-6 space-y-1.5">
-          <p className="font-display text-4xl font-extrabold tracking-tight text-[#1E3A8A] dark:text-white">
-            Kartx
-          </p>
-          <p className="text-sm font-semibold text-[#F97316]">Shop Smart. Live Better.</p>
-        </div>
-      )}
-
-      <div className={`w-full ${isLanding ? 'max-w-[460px]' : ''} bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-800 rounded-2xl p-6 sm:p-8 space-y-6 shadow-sm`}>
-        <div>
-          <h1 className="font-display text-2xl font-bold text-[#1F2937] dark:text-white">
-            {isSignUp ? 'Create your Kartx account' : isLanding ? 'Welcome to Kartx' : 'Sign in to Kartx'}
-          </h1>
-          <p className="mt-1 text-sm text-gray-600 dark:text-slate-400">
-            {isLanding
-              ? 'Sign in to unlock bag, checkout, wishlist, rewards, and live tracking — or browse freely as a guest.'
-              : 'All account details are saved securely so your bag, wishlist, rewards, and orders sync everywhere.'}
-          </p>
-        </div>
-
-        <div className="grid grid-cols-3 gap-1 p-1 bg-gray-100 dark:bg-slate-800 rounded-lg">
-          {(['google', 'phone', 'email'] as const).map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => {
-                setTab(t);
-                setError(null);
-                setMessage(null);
-              }}
-              className={`py-2 text-xs font-medium rounded-md cursor-pointer ${
-                tab === t
-                  ? 'bg-white dark:bg-slate-900 text-[#1E3A8A] dark:text-white shadow-sm'
-                  : 'text-gray-600 dark:text-slate-400'
-              }`}
-            >
-              {t === 'google' ? 'Google' : t === 'phone' ? 'Phone OTP' : 'Email'}
-            </button>
-          ))}
-        </div>
-
-        {error && (
-          <div className="px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700">
-            {error}
-          </div>
-        )}
-        {message && (
-          <div className="px-4 py-3 rounded-lg bg-green-50 border border-green-200 text-xs text-green-700">
-            {message}
-          </div>
+    <div
+      className={
+        isLanding
+          ? 'min-h-screen flex items-center justify-center px-4 py-8 sm:py-12 bg-transparent transition-colors duration-300'
+          : 'max-w-[1040px] mx-auto px-4 sm:px-6 py-8 sm:py-12'
+      }
+    >
+      <div className="w-full max-w-[1000px]">
+        {!isLanding && (
+          <Breadcrumbs items={[{ label: isSignUp ? 'Create Account' : 'Sign In' }]} onNavigate={navigate} />
         )}
 
-        {tab === 'google' && (
-          <div className="space-y-4">
-            <label className="block space-y-1">
-              <span className="text-xs font-medium text-gray-600 dark:text-slate-300">
-                Referral code (optional)
+        <div className="kartx-card overflow-hidden grid grid-cols-1 lg:grid-cols-12 shadow-[0_12px_40px_rgba(15,23,42,0.1)]">
+          {/* Left Brand Showcase */}
+          <div className="relative lg:col-span-5 bg-gradient-to-br from-[#0F172A] via-[#1E3A8A] to-indigo-800 text-white p-8 sm:p-10 flex flex-col justify-between overflow-hidden">
+            {/* Decorative ambient blobs */}
+            <motion.div
+              animate={{ x: [0, 18, 0], y: [0, -14, 0] }}
+              transition={{ duration: 9, repeat: Infinity, ease: 'easeInOut' }}
+              className="pointer-events-none absolute -top-20 -right-16 w-64 h-64 rounded-full bg-[#F97316]/25 blur-3xl"
+            />
+            <motion.div
+              animate={{ x: [0, -14, 0], y: [0, 16, 0] }}
+              transition={{ duration: 11, repeat: Infinity, ease: 'easeInOut' }}
+              className="pointer-events-none absolute -bottom-24 -left-16 w-72 h-72 rounded-full bg-[#0EA5E9]/25 blur-3xl"
+            />
+
+            <div className="relative space-y-6">
+              <div className="flex items-center gap-2.5">
+                <span className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#F97316] to-amber-500 flex items-center justify-center shadow-lg shadow-orange-500/30">
+                  <ShoppingBag className="w-5 h-5 text-white" />
+                </span>
+                <div>
+                  <p className="font-display text-2xl font-extrabold tracking-tight leading-none">
+                    Kart<span className="text-[#F97316]">x</span>
+                  </p>
+                  <p className="text-[11px] font-medium text-blue-200 tracking-wide mt-0.5">
+                    Shop Smart. Live Better.
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-2.5 pt-2">
+                <h2 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight leading-tight">
+                  Everything you love, delivered smarter.
+                </h2>
+                <p className="text-sm text-blue-100/85 leading-relaxed">
+                  Curated electronics, fashion, home essentials, and more with live courier tracking and verified checkout.
+                </p>
+              </div>
+            </div>
+
+            <div className="relative mt-8 space-y-3.5 text-sm">
+              {[
+                { icon: Shield, title: 'Verified Checkout', desc: 'Protected INR payments via Razorpay' },
+                { icon: Truck, title: 'Live Courier Map', desc: 'Track your order route in real time' },
+                { icon: CheckCircle2, title: 'Rewards & Coupons', desc: 'Sync bag, wishlist & savings anywhere' },
+              ].map(({ icon: Icon, title, desc }) => (
+                <div key={title} className="flex items-start gap-3">
+                  <span className="w-8 h-8 rounded-[10px] bg-white/10 border border-white/15 flex items-center justify-center shrink-0">
+                    <Icon className="w-4 h-4 text-[#F97316]" />
+                  </span>
+                  <div>
+                    <p className="font-semibold text-white text-xs sm:text-sm leading-tight">{title}</p>
+                    <p className="text-xs text-blue-200/80 mt-0.5">{desc}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Right Form Card */}
+          <div className="lg:col-span-7 p-6 sm:p-10 space-y-6 bg-white dark:bg-[#1E293B]">
+            <div>
+              <h1 className="font-display text-2xl sm:text-3xl font-extrabold tracking-tight text-[#1F2937] dark:text-[#F1F5F9]">
+                {isSignUp ? 'Create your account' : isLanding ? 'Welcome to Kartx' : 'Sign in to Kartx'}
+              </h1>
+              <p className="mt-1.5 text-sm text-[#6B7280] dark:text-[#94A3B8]">
+                {isLanding
+                  ? 'Sign in to unlock bag, checkout, wishlist, rewards, and live tracking — or browse freely as a guest.'
+                  : 'All account details are saved securely so your bag, wishlist, rewards, and orders sync everywhere.'}
+              </p>
+            </div>
+
+            {error && (
+              <div className="px-4 py-3 rounded-[10px] bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-xs font-medium text-[#DC2626] dark:text-red-400">
+                {error}
+              </div>
+            )}
+
+            {/* Social Sign-In Options: Google + Apple */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleGoogle}
+                className="kartx-btn-secondary w-full flex items-center justify-center gap-2.5 py-3 px-4 text-sm font-semibold disabled:opacity-60"
+              >
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+                  <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+                  <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z" />
+                  <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
+                </svg>
+                <span>{busyProvider === 'google' ? 'Opening...' : 'Google Sign-In'}</span>
+              </button>
+
+              <motion.button
+                type="button"
+                disabled={busy}
+                onClick={handleApple}
+                whileHover={{ scale: 1.015 }}
+                whileTap={{ scale: 0.985 }}
+                className="w-full flex items-center justify-center gap-2.5 py-3 px-4 rounded-[10px] text-sm font-semibold bg-neutral-950 text-white hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-slate-100 border border-neutral-900 dark:border-white/80 shadow-[0_4px_14px_rgba(15,23,42,0.18)] transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <svg className="w-4 h-4 shrink-0 fill-current" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M17.05 20.28c-.98.95-2.05.88-3.08.4-1.09-.5-2.08-.48-3.24 0-1.44.62-2.2.44-3.06-.4C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z" />
+                </svg>
+                <span>{busyProvider === 'apple' ? 'Opening...' : 'Sign in with Apple'}</span>
+              </motion.button>
+            </div>
+
+            <div className="relative flex items-center py-0.5">
+              <div className="flex-grow border-t border-[#E5E7EB] dark:border-[#334155]" />
+              <span className="shrink mx-3 text-[11px] font-semibold uppercase tracking-wider text-[#6B7280] dark:text-[#94A3B8]">
+                Or continue with email
               </span>
-              <input
-                type="text"
-                value={referralExtra}
-                onChange={(e) => setReferralExtra(e.target.value.toUpperCase())}
-                placeholder="KRT-XXXX-XXXX"
-                className="w-full px-3.5 py-2 text-sm font-mono uppercase bg-gray-50 dark:bg-slate-800 border border-gray-300 dark:border-slate-700 rounded-lg"
-              />
-            </label>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={handleGoogle}
-              className="w-full flex items-center justify-center gap-3 py-3 px-4 text-sm font-semibold border border-gray-300 dark:border-slate-700 rounded-lg hover:bg-gray-50 dark:hover:bg-slate-800 cursor-pointer"
-            >
-              <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
-                <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
-                <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
-                <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z" />
-                <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
-              </svg>
-              <span>{busy ? 'Opening Google...' : 'Continue with Google'}</span>
-            </button>
-          </div>
-        )}
+              <div className="flex-grow border-t border-[#E5E7EB] dark:border-[#334155]" />
+            </div>
 
-        {tab === 'phone' && (
-          <div className="space-y-4">
-            {!confirmation ? (
-              <form onSubmit={handleSendOtp} className="space-y-3">
-                <input
-                  type="text"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  placeholder="Full Name (saved to profile)"
-                  className="w-full px-3.5 py-2.5 text-sm bg-gray-50 dark:bg-slate-800 border border-gray-300 dark:border-slate-700 rounded-lg"
-                />
-                <div className="relative">
-                  <Phone className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <form onSubmit={handleEmailSubmit} className="space-y-3">
+              {isSignUp && (
+                <>
+                  <input
+                    type="text"
+                    required
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="Full Name"
+                    className="kartx-input w-full px-3.5 py-2.5 text-sm"
+                  />
                   <input
                     type="tel"
-                    required
-                    value={phoneInput}
-                    onChange={(e) => setPhoneInput(e.target.value)}
-                    placeholder="+919876543210"
-                    className="w-full pl-9 pr-3 py-2.5 text-sm bg-gray-50 dark:bg-slate-800 border border-gray-300 dark:border-slate-700 rounded-lg tabular-nums"
+                    value={phoneExtra}
+                    onChange={(e) => setPhoneExtra(e.target.value)}
+                    placeholder="Phone Number (optional contact)"
+                    className="kartx-input w-full px-3.5 py-2.5 text-sm"
                   />
-                </div>
+                  <input
+                    type="text"
+                    value={addressExtra}
+                    onChange={(e) => setAddressExtra(e.target.value)}
+                    placeholder="Address (City / Street, optional)"
+                    className="kartx-input w-full px-3.5 py-2.5 text-sm"
+                  />
+                  <input
+                    type="text"
+                    value={referralExtra}
+                    onChange={(e) => setReferralExtra(e.target.value.toUpperCase())}
+                    placeholder="Referral Code (optional)"
+                    className="kartx-input w-full px-3.5 py-2.5 text-sm font-mono uppercase"
+                  />
+                </>
+              )}
+              <div className="relative">
+                <Mail className="w-4 h-4 text-[#6B7280] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="email"
+                  required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Email (optional, saved to profile)"
-                  className="w-full px-3.5 py-2.5 text-sm bg-gray-50 dark:bg-slate-800 border border-gray-300 dark:border-slate-700 rounded-lg"
+                  placeholder="Email address"
+                  className="kartx-input w-full pl-10 pr-3.5 py-2.5 text-sm"
                 />
-                <div id="kartx-recaptcha" />
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="w-full py-3 text-sm font-semibold text-white bg-[#1E3A8A] rounded-lg cursor-pointer"
-                >
-                  {busy ? 'Sending OTP...' : 'Send OTP'}
-                </button>
-              </form>
-            ) : (
-              <form onSubmit={handleVerifyOtp} className="space-y-3">
-                <input
-                  type="text"
-                  required
-                  maxLength={6}
-                  value={otpCode}
-                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
-                  placeholder="Enter 6-digit OTP"
-                  className="w-full px-3.5 py-2.5 text-sm font-mono tracking-widest bg-gray-50 dark:bg-slate-800 border border-gray-300 dark:border-slate-700 rounded-lg"
-                />
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="w-full py-3 text-sm font-semibold text-white bg-[#16A34A] rounded-lg cursor-pointer"
-                >
-                  Verify &amp; Sign In
-                </button>
-              </form>
-            )}
-          </div>
-        )}
-
-        {tab === 'email' && (
-          <form onSubmit={handleEmailSubmit} className="space-y-3">
-            {isSignUp && (
-              <>
-                <input
-                  type="text"
-                  required
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  placeholder="Full Name"
-                  className="w-full px-3.5 py-2.5 text-sm bg-gray-50 dark:bg-slate-800 border border-gray-300 dark:border-slate-700 rounded-lg"
-                />
-                <input
-                  type="tel"
-                  required
-                  value={phoneExtra}
-                  onChange={(e) => setPhoneExtra(e.target.value)}
-                  placeholder="Phone Number (+919876543210)"
-                  className="w-full px-3.5 py-2.5 text-sm bg-gray-50 dark:bg-slate-800 border border-gray-300 dark:border-slate-700 rounded-lg"
-                />
-                <input
-                  type="text"
-                  value={addressExtra}
-                  onChange={(e) => setAddressExtra(e.target.value)}
-                  placeholder="Address (City / Street)"
-                  className="w-full px-3.5 py-2.5 text-sm bg-gray-50 dark:bg-slate-800 border border-gray-300 dark:border-slate-700 rounded-lg"
-                />
+              </div>
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Password (min 6 characters)"
+                className="kartx-input w-full px-3.5 py-2.5 text-sm"
+              />
+              {!isSignUp && (
                 <input
                   type="text"
                   value={referralExtra}
                   onChange={(e) => setReferralExtra(e.target.value.toUpperCase())}
-                  placeholder="Referral Code (optional)"
-                  className="w-full px-3.5 py-2.5 text-sm font-mono uppercase bg-gray-50 dark:bg-slate-800 border border-gray-300 dark:border-slate-700 rounded-lg"
+                  placeholder="Referral code (optional, KRT-XXXX-XXXX)"
+                  className="kartx-input w-full px-3.5 py-2 text-xs font-mono uppercase"
                 />
-              </>
-            )}
-            <div className="relative">
-              <Mail className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="Email address"
-                className="w-full pl-9 pr-3 py-2.5 text-sm bg-gray-50 dark:bg-slate-800 border border-gray-300 dark:border-slate-700 rounded-lg"
-              />
-            </div>
-            <input
-              type="password"
-              required
-              minLength={6}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Password (min 6 characters)"
-              className="w-full px-3.5 py-2.5 text-sm bg-gray-50 dark:bg-slate-800 border border-gray-300 dark:border-slate-700 rounded-lg"
-            />
-            <button
-              type="submit"
-              disabled={busy}
-              className="w-full py-3 text-sm font-semibold text-white bg-[#1E3A8A] rounded-lg cursor-pointer"
-            >
-              {busy ? 'Please wait...' : isSignUp ? 'Create Account' : 'Sign In'}
-            </button>
-            <div className="flex items-center justify-between text-xs pt-1">
+              )}
               <button
-                type="button"
-                onClick={() => setIsSignUp((v) => !v)}
-                className="text-[#1E3A8A] dark:text-blue-400 hover:underline cursor-pointer"
+                type="submit"
+                disabled={busy}
+                className="kartx-btn-primary w-full py-3 text-sm font-semibold disabled:opacity-60"
               >
-                {isSignUp ? 'Already have an account? Sign in' : 'Create new account'}
+                {busyProvider === 'email' ? 'Please wait...' : isSignUp ? 'Create Account' : 'Sign In'}
               </button>
-              <button
-                type="button"
-                onClick={() => navigate('/forgot-password')}
-                className="text-gray-500 hover:underline cursor-pointer"
-              >
-                Forgot password?
-              </button>
-            </div>
-          </form>
-        )}
+              <div className="flex items-center justify-between text-xs pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsSignUp((v) => !v);
+                    setError(null);
+                  }}
+                  className="text-[#1E3A8A] dark:text-[#0EA5E9] font-semibold hover:underline cursor-pointer"
+                >
+                  {isSignUp ? 'Already have an account? Sign in' : 'Create new account'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/forgot-password')}
+                  className="text-[#6B7280] dark:text-[#94A3B8] hover:underline cursor-pointer"
+                >
+                  Forgot password?
+                </button>
+              </div>
+            </form>
 
-        <div className="pt-4 border-t border-gray-200 dark:border-slate-800 space-y-2 text-center">
-          <button
-            type="button"
-            onClick={continueAsGuest}
-            className="w-full py-2.5 text-sm font-medium text-gray-700 dark:text-slate-200 border border-gray-300 dark:border-slate-700 rounded-lg hover:bg-gray-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-          >
-            Continue as Guest
-          </button>
-          <p className="text-[11px] text-gray-500 dark:text-slate-400">
-            Guest mode lets you browse Home, Shop, Product Details, About, FAQ, and Contact.
-          </p>
+            <div className="pt-4 border-t border-[#E5E7EB] dark:border-[#334155] space-y-2 text-center">
+              <button
+                type="button"
+                onClick={continueAsGuest}
+                className="kartx-btn-secondary w-full py-2.5 text-sm font-semibold"
+              >
+                Continue as Guest
+              </button>
+              <p className="text-[11px] text-[#6B7280] dark:text-[#94A3B8]">
+                Guest mode lets you browse Home, Shop, Product Details, About, FAQ, and Contact.
+              </p>
+            </div>
+          </div>
         </div>
       </div>
     </div>

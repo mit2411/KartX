@@ -237,6 +237,14 @@ export interface AdminAlert {
   createdAt: string;
 }
 
+export interface SitePage {
+  id: number;
+  slug: string;
+  title: string;
+  contentHtml: string;
+  updatedAt: string;
+}
+
 export const DELIVERY_STEPS = [
   'Order Placed',
   'Packed',

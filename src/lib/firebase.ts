@@ -2,15 +2,13 @@ import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
-  RecaptchaVerifier,
+  OAuthProvider,
   signInWithPopup,
-  signInWithPhoneNumber,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
   updateProfile,
   signOut,
-  type ConfirmationResult,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 
@@ -19,21 +17,16 @@ export const auth = getAuth(app);
 export const googleAuthProvider = new GoogleAuthProvider();
 googleAuthProvider.setCustomParameters({ prompt: 'select_account' });
 
+export const appleAuthProvider = new OAuthProvider('apple.com');
+appleAuthProvider.addScope('email');
+appleAuthProvider.addScope('name');
+
 export function signInWithGoogle() {
   return signInWithPopup(auth, googleAuthProvider);
 }
 
-export function createPhoneRecaptcha(containerId: string): RecaptchaVerifier {
-  return new RecaptchaVerifier(auth, containerId, {
-    size: 'normal',
-  });
-}
-
-export function sendPhoneOtp(
-  phoneNumber: string,
-  appVerifier: RecaptchaVerifier,
-): Promise<ConfirmationResult> {
-  return signInWithPhoneNumber(auth, phoneNumber, appVerifier);
+export function signInWithApple() {
+  return signInWithPopup(auth, appleAuthProvider);
 }
 
 export async function signUpWithEmail(email: string, password: string, displayName: string) {
