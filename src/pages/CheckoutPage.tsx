@@ -19,6 +19,11 @@ import { geocodeAddressNominatim } from '../components/MapComponents.tsx';
 import { useApp } from '../lib/context.tsx';
 import { authFetch } from '../lib/firebase.ts';
 import { formatMoney } from '../lib/format.ts';
+import {
+  FREE_DELIVERY_THRESHOLD,
+  GIFT_NOTE_TEMPLATES,
+  calculateOrderPricing,
+} from '../lib/pricing.ts';
 import { loadRazorpayScript } from '../lib/razorpay.ts';
 import type { Order, SavedAddress, ShippingAddress } from '../types.ts';
 
@@ -148,7 +153,13 @@ export function CheckoutPage({ onConfirmed }: { onConfirmed: (order: Order) => v
   const maxPointsRedeemable = Math.min(profile?.loyaltyPoints ?? 0, Math.floor(cartTotal * 0.25));
   const pointsUsed = redeemPoints ? maxPointsRedeemable : 0;
   const wrapFee = giftWrap ? giftWrapFee : 0;
-  const grandTotal = Math.max(1, cartTotal - discount - pointsUsed + wrapFee);
+  const pricing = calculateOrderPricing({
+    subtotal: cartTotal,
+    discountAmount: discount,
+    loyaltyPointsUsed: pointsUsed,
+    giftWrapFee: wrapFee,
+  });
+  const grandTotal = pricing.totalAmount;
 
   const updateStatus = async (orderId: number, status: 'failed' | 'cancelled') => {
     await authFetch('/api/payments/status', {
@@ -608,13 +619,27 @@ export function CheckoutPage({ onConfirmed }: { onConfirmed: (order: Order) => v
               </span>
             </label>
             {giftWrap && (
-              <textarea
-                rows={2}
-                value={giftMessage}
-                onChange={(e) => setGiftMessage(e.target.value)}
-                placeholder="Write your gift note..."
-                className="w-full px-3 py-2 text-sm bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-lg"
-              />
+              <div className="space-y-2">
+                <div className="flex flex-wrap gap-1.5">
+                  {GIFT_NOTE_TEMPLATES.map((tpl) => (
+                    <button
+                      key={tpl.label}
+                      type="button"
+                      onClick={() => setGiftMessage(tpl.text)}
+                      className="px-2.5 py-1 rounded-md text-[11px] font-semibold border border-orange-200 dark:border-orange-900/50 bg-orange-50 dark:bg-orange-950/30 text-orange-800 dark:text-orange-200 hover:bg-orange-100 cursor-pointer"
+                    >
+                      {tpl.label}
+                    </button>
+                  ))}
+                </div>
+                <textarea
+                  rows={2}
+                  value={giftMessage}
+                  onChange={(e) => setGiftMessage(e.target.value)}
+                  placeholder="Write your gift note or pick a template above..."
+                  className="w-full px-3 py-2 text-sm bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-lg"
+                />
+              </div>
             )}
           </div>
 
@@ -709,7 +734,17 @@ export function CheckoutPage({ onConfirmed }: { onConfirmed: (order: Order) => v
         </form>
 
         <aside className="lg:col-span-5 kartx-card p-6 space-y-4 lg:sticky lg:top-28">
-          <h2 className="font-display text-lg font-semibold">Order Summary</h2>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-lg font-semibold">GST Tax Summary</h2>
+            <span className="text-[11px] font-semibold text-[#16A34A]">
+              {pricing.freeDeliveryUnlocked ? 'FREE Delivery' : `₹${FREE_DELIVERY_THRESHOLD}+ for FREE`}
+            </span>
+          </div>
+          {!pricing.freeDeliveryUnlocked && pricing.amountNeededForFreeDelivery > 0 && (
+            <div className="px-3 py-2 rounded-lg bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900/50 text-[11px] font-medium text-[#1E3A8A] dark:text-blue-200">
+              Add {formatMoney(pricing.amountNeededForFreeDelivery, currency)} more in bag to waive the {formatMoney(99, currency)} delivery fee.
+            </div>
+          )}
           <ul className="divide-y divide-gray-100 dark:divide-slate-800">
             {cartItems.map((i) => (
               <li key={i.productId} className="py-2.5 flex justify-between gap-4 text-sm">
@@ -721,29 +756,55 @@ export function CheckoutPage({ onConfirmed }: { onConfirmed: (order: Order) => v
           <div className="pt-3 border-t border-gray-200 dark:border-slate-800 space-y-2 text-sm">
             <div className="flex justify-between text-gray-600 dark:text-slate-400">
               <span>Subtotal</span>
-              <span className="font-mono tabular-nums">{formatMoney(cartTotal, currency)}</span>
+              <span className="font-mono tabular-nums">{formatMoney(pricing.subtotal, currency)}</span>
             </div>
-            {discount > 0 && (
+            {pricing.discountAmount > 0 && (
               <div className="flex justify-between text-[#16A34A]">
                 <span>Coupon ({appliedCoupon?.code})</span>
-                <span className="font-mono tabular-nums">-{formatMoney(discount, currency)}</span>
+                <span className="font-mono tabular-nums">-{formatMoney(pricing.discountAmount, currency)}</span>
               </div>
             )}
-            {pointsUsed > 0 && (
+            {pricing.loyaltyPointsUsed > 0 && (
               <div className="flex justify-between text-[#16A34A]">
                 <span>Loyalty Points</span>
-                <span className="font-mono tabular-nums">-{formatMoney(pointsUsed, currency)}</span>
+                <span className="font-mono tabular-nums">-{formatMoney(pricing.loyaltyPointsUsed, currency)}</span>
               </div>
             )}
-            {wrapFee > 0 && (
+            {pricing.giftWrapFee > 0 && (
               <div className="flex justify-between text-gray-600 dark:text-slate-400">
                 <span>Gift Wrap</span>
-                <span className="font-mono tabular-nums">+{formatMoney(wrapFee, currency)}</span>
+                <span className="font-mono tabular-nums">+{formatMoney(pricing.giftWrapFee, currency)}</span>
               </div>
             )}
+            <div className="flex justify-between text-gray-600 dark:text-slate-400">
+              <span>Delivery Fee</span>
+              {pricing.freeDeliveryUnlocked ? (
+                <span className="text-[#16A34A] font-semibold">
+                  FREE <span className="line-through text-[11px] text-gray-400 font-normal">{formatMoney(99, currency)}</span>
+                </span>
+              ) : (
+                <span className="font-mono tabular-nums">+{formatMoney(pricing.deliveryFee, currency)}</span>
+              )}
+            </div>
+            <div className="flex justify-between text-gray-600 dark:text-slate-400">
+              <span>Platform Fee</span>
+              <span className="font-mono tabular-nums">+{formatMoney(pricing.platformFee, currency)}</span>
+            </div>
+            <div className="flex justify-between text-gray-600 dark:text-slate-400">
+              <span>GST (18%)</span>
+              <span className="font-mono tabular-nums">+{formatMoney(pricing.gstAmount, currency)}</span>
+            </div>
           </div>
+          {pricing.totalSavings > 0 && (
+            <div className="px-3 py-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 text-xs font-semibold text-[#16A34A]">
+              Total savings on this order: {formatMoney(pricing.totalSavings, currency)}
+            </div>
+          )}
           <div className="pt-4 border-t border-gray-200 dark:border-slate-800 flex justify-between items-center">
-            <span className="font-display font-semibold">Payable Total</span>
+            <div>
+              <span className="font-display font-semibold">Payable Total</span>
+              <p className="text-[11px] text-gray-500">Incl. delivery, platform fee &amp; 18% GST</p>
+            </div>
             <span className="font-mono text-xl font-semibold text-[#1E3A8A] dark:text-blue-400 tabular-nums">
               {formatMoney(grandTotal, currency)}
             </span>

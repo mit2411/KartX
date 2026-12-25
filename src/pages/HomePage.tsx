@@ -16,6 +16,7 @@ import {
   Smartphone,
   Sparkles,
   Star,
+  Store,
   TrendingUp,
 } from 'lucide-react';
 import { ShimmerCardSkeleton, StaggerGrid, StaggerItem } from '../components/MotionPrimitives.tsx';
@@ -226,6 +227,7 @@ function useDealCountdown() {
 export function HomePage() {
   const {
     allProducts,
+    totalProductsCount,
     productsLoading,
     currency,
     wishlist,
@@ -472,6 +474,68 @@ export function HomePage() {
               );
             })}
           </div>
+        </div>
+      </section>
+
+      {/* Quick Feature Access Strip */}
+      <section className="max-w-[1280px] mx-auto px-4 sm:px-6">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <button
+            type="button"
+            onClick={() => navigate('/shop')}
+            className="kartx-card p-5 text-left flex items-center gap-4 hover:border-[#1E3A8A] transition-colors cursor-pointer group"
+          >
+            <span className="w-11 h-11 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-[#1E3A8A] dark:text-[#0EA5E9] flex items-center justify-center shrink-0">
+              <Sparkles className="w-5 h-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="font-display text-sm font-extrabold text-[#1F2937] dark:text-white group-hover:text-[#1E3A8A] dark:group-hover:text-[#0EA5E9]">
+                {totalProductsCount.toLocaleString('en-IN')}+ Products
+              </p>
+              <p className="text-xs text-[#6B7280] dark:text-[#94A3B8] mt-0.5">
+                9 categories with fast search &amp; filters
+              </p>
+            </div>
+            <ArrowRight className="w-4 h-4 text-gray-400 group-hover:translate-x-0.5 transition-transform shrink-0" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigate('/resell')}
+            className="kartx-card p-5 text-left flex items-center gap-4 hover:border-[#16A34A] transition-colors cursor-pointer group"
+          >
+            <span className="w-11 h-11 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-[#16A34A] flex items-center justify-center shrink-0">
+              <TrendingUp className="w-5 h-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="font-display text-sm font-extrabold text-[#1F2937] dark:text-white group-hover:text-[#16A34A]">
+                Resell &amp; Earn
+              </p>
+              <p className="text-xs text-[#6B7280] dark:text-[#94A3B8] mt-0.5">
+                Set your margin &amp; share WhatsApp links
+              </p>
+            </div>
+            <ArrowRight className="w-4 h-4 text-gray-400 group-hover:translate-x-0.5 transition-transform shrink-0" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigate('/branches')}
+            className="kartx-card p-5 text-left flex items-center gap-4 hover:border-[#F97316] transition-colors cursor-pointer group"
+          >
+            <span className="w-11 h-11 rounded-xl bg-orange-50 dark:bg-orange-950/40 text-[#F97316] flex items-center justify-center shrink-0">
+              <Store className="w-5 h-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="font-display text-sm font-extrabold text-[#1F2937] dark:text-white group-hover:text-[#F97316]">
+                14 India Branches
+              </p>
+              <p className="text-xs text-[#6B7280] dark:text-[#94A3B8] mt-0.5">
+                Interactive map &amp; same-day pickup hubs
+              </p>
+            </div>
+            <ArrowRight className="w-4 h-4 text-gray-400 group-hover:translate-x-0.5 transition-transform shrink-0" />
+          </button>
         </div>
       </section>
 

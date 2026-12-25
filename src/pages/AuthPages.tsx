@@ -1,7 +1,8 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { motion } from 'framer-motion';
-import { Award, CheckCircle2, Copy, LogOut, Mail, Shield, ShoppingBag, Truck } from 'lucide-react';
+import { Award, Camera, CheckCircle2, Copy, LogOut, Mail, Shield, ShoppingBag, Trash2, Truck, Upload } from 'lucide-react';
 import { Breadcrumbs } from '../components/Breadcrumbs.tsx';
+import { compressAvatarFile } from '../lib/avatar.ts';
 import { useApp } from '../lib/context.tsx';
 import {
   authFetch,
@@ -28,6 +29,28 @@ export function LoginPage({ isLanding = false }: { isLanding?: boolean }) {
   const [phoneExtra, setPhoneExtra] = useState('');
   const [addressExtra, setAddressExtra] = useState('');
   const [referralExtra, setReferralExtra] = useState('');
+  const [signupAvatar, setSignupAvatar] = useState<string>('');
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const signupFileRef = useRef<HTMLInputElement | null>(null);
+
+  const handleSignupPhoto = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setError(null);
+    setAvatarBusy(true);
+    try {
+      const compressed = await compressAvatarFile(file);
+      setSignupAvatar(compressed);
+      showToast('Profile photo ready!', 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not load photo.';
+      setError(msg);
+      showToast(msg, 'error');
+    } finally {
+      setAvatarBusy(false);
+      e.target.value = '';
+    }
+  };
 
   useEffect(() => {
     if (firebaseUser) navigate('/profile');
@@ -110,9 +133,10 @@ export function LoginPage({ isLanding = false }: { isLanding?: boolean }) {
           email: cred.user.email ?? email.trim(),
           phone: phoneExtra.trim() || undefined,
           address: addressExtra.trim() || undefined,
+          avatarUrl: signupAvatar || undefined,
           referredByCode: referralExtra.trim() || undefined,
         });
-        showToast('Account created & saved to database!', 'success');
+        showToast('Account created & saved with profile photo!', 'success');
       } else {
         const cred = await signInWithEmail(email.trim(), password);
         await syncAllUserDetails({
@@ -266,6 +290,67 @@ export function LoginPage({ isLanding = false }: { isLanding?: boolean }) {
             <form onSubmit={handleEmailSubmit} className="space-y-3">
               {isSignUp && (
                 <>
+                  {/* Profile Photo Upload Picker */}
+                  <div className="flex items-center gap-4 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-[#E5E7EB] dark:border-[#334155]">
+                    <div className="relative shrink-0">
+                      {signupAvatar ? (
+                        <img
+                          src={signupAvatar}
+                          alt="Profile preview"
+                          className="w-16 h-16 rounded-full object-cover ring-2 ring-[#F97316]"
+                        />
+                      ) : (
+                        <div className="w-16 h-16 rounded-full bg-gradient-to-br from-[#1E3A8A] to-indigo-600 text-white flex items-center justify-center font-display text-xl font-bold">
+                          {(fullName.trim() || email.trim() || 'K').charAt(0).toUpperCase()}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => signupFileRef.current?.click()}
+                        disabled={avatarBusy}
+                        aria-label="Upload profile photo"
+                        className="absolute -bottom-1 -right-1 w-7 h-7 rounded-full bg-[#F97316] hover:bg-orange-600 text-white flex items-center justify-center shadow-md cursor-pointer"
+                      >
+                        <Camera className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <p className="text-xs font-bold text-[#1F2937] dark:text-[#F1F5F9]">
+                        Profile Photo (Optional)
+                      </p>
+                      <p className="text-[11px] text-[#6B7280] dark:text-[#94A3B8]">
+                        JPG, PNG, or WebP · Auto-compressed for fast sync
+                      </p>
+                      <div className="flex items-center gap-2">
+                        <input
+                          ref={signupFileRef}
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          onChange={handleSignupPhoto}
+                          className="hidden"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => signupFileRef.current?.click()}
+                          disabled={avatarBusy}
+                          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11px] font-semibold bg-[#1E3A8A] text-white hover:bg-[#1E40AF] cursor-pointer disabled:opacity-60"
+                        >
+                          <Upload className="w-3 h-3" />
+                          <span>{avatarBusy ? 'Processing...' : signupAvatar ? 'Change Photo' : 'Upload Photo'}</span>
+                        </button>
+                        {signupAvatar && (
+                          <button
+                            type="button"
+                            onClick={() => setSignupAvatar('')}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold text-[#DC2626] hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Remove</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
                   <input
                     type="text"
                     required
@@ -433,6 +518,24 @@ export function ProfilePage() {
   const [address, setAddress] = useState(profile?.address ?? '');
   const [avatarUrl, setAvatarUrl] = useState(profile?.avatarUrl ?? '');
   const [saving, setSaving] = useState(false);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const profileFileRef = useRef<HTMLInputElement | null>(null);
+
+  const handleProfilePhotoUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setPhotoBusy(true);
+    try {
+      const compressed = await compressAvatarFile(file);
+      setAvatarUrl(compressed);
+      showToast('Photo ready — click Save Profile to keep it.', 'info');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not process image.', 'error');
+    } finally {
+      setPhotoBusy(false);
+      e.target.value = '';
+    }
+  };
 
   useEffect(() => {
     setDisplayName(profile?.displayName ?? firebaseUser?.displayName ?? '');
@@ -561,16 +664,44 @@ export function ProfilePage() {
                 className="w-full px-3.5 py-2.5 text-sm bg-gray-50 dark:bg-slate-800 border border-gray-300 dark:border-slate-700 rounded-lg"
               />
             </label>
-            <label className="block space-y-1">
-              <span className="text-xs font-medium text-gray-600 dark:text-slate-300">Avatar Image URL (optional)</span>
+            <div className="space-y-2">
+              <span className="text-xs font-medium text-gray-600 dark:text-slate-300">Profile Photo</span>
+              <div className="flex flex-wrap items-center gap-3">
+                <input
+                  ref={profileFileRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={handleProfilePhotoUpload}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={photoBusy}
+                  onClick={() => profileFileRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#1E3A8A] text-white hover:bg-[#1E40AF] cursor-pointer disabled:opacity-60"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>{photoBusy ? 'Compressing...' : 'Upload From Device'}</span>
+                </button>
+                {avatarUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setAvatarUrl('')}
+                    className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold rounded-lg border border-red-200 text-[#DC2626] hover:bg-red-50 dark:border-red-900/50 dark:hover:bg-red-950/30 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Remove Photo</span>
+                  </button>
+                )}
+              </div>
               <input
-                type="url"
-                value={avatarUrl}
+                type="text"
+                value={avatarUrl.startsWith('data:') ? '' : avatarUrl}
                 onChange={(e) => setAvatarUrl(e.target.value)}
-                placeholder="https://..."
-                className="w-full px-3.5 py-2.5 text-sm bg-gray-50 dark:bg-slate-800 border border-gray-300 dark:border-slate-700 rounded-lg"
+                placeholder={avatarUrl.startsWith('data:') ? 'Custom uploaded photo active' : 'Or paste image URL (https://...)'}
+                className="w-full px-3.5 py-2 text-xs bg-gray-50 dark:bg-slate-800 border border-gray-300 dark:border-slate-700 rounded-lg"
               />
-            </label>
+            </div>
             <button
               type="submit"
               disabled={saving}

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import rateLimit from 'express-rate-limit';
+import { GoogleGenAI } from '@google/genai';
 import Razorpay from 'razorpay';
 import { z } from 'zod';
 import {
@@ -40,7 +41,16 @@ import {
   listHelpTicketsForUser,
   listNotificationsForUser,
   listOrdersForUser,
+  createOrUpdateResellListing,
+  deleteResellListing,
+  getResellListingByCode,
   listProducts,
+  listProductsPaged,
+  listPublishedResellListings,
+  listResellListings,
+  recordResellPurchaseById,
+  recordResellSale,
+  setResellListingPublished,
   listQuestionsForProduct,
   listRecentReviews,
   listReviewsForProduct,
@@ -68,6 +78,16 @@ import {
   validateCouponCode,
 } from './src/db/repository.ts';
 import { DELIVERY_STEPS } from './src/db/seed-data.ts';
+import { STORE_BRANCHES, findNearestBranch } from './src/lib/branches.ts';
+import {
+  DEFAULT_GIFT_WRAP_FEE,
+  DELIVERY_FEE_UNDER_THRESHOLD,
+  FREE_DELIVERY_THRESHOLD,
+  GST_RATE,
+  PLATFORM_FEE,
+  calculateOrderPricing,
+} from './src/lib/pricing.ts';
+import { buildSmartCatalogReply } from './src/lib/smart-chat.ts';
 import {
   subscribeAdminAlertStream,
   subscribeOrderStream,
@@ -85,7 +105,7 @@ const isProduction = process.env['NODE_ENV'] === 'production';
 // Ephemeral HMAC key used only when Razorpay env secrets are not yet configured.
 const demoHmacSecret = crypto.randomBytes(32).toString('hex');
 
-const GIFT_WRAP_FEE = 99;
+const GIFT_WRAP_FEE = DEFAULT_GIFT_WRAP_FEE;
 const STORE_UPI_ID = 'mitpatel24112007@okhdfcbank';
 const STORE_UPI_NAME = 'Kartx';
 
@@ -154,24 +174,72 @@ let claimedAdminHash: { salt: string; hashHex: string } | null = null;
 const adminSessions = new Map<string, number>(); // token -> expiresAtMs
 const ADMIN_SESSION_TTL_MS = 4 * 60 * 60 * 1000;
 
+function extractPasswordsFromDbUrl(rawUrl: string): string[] {
+  const results = new Set<string>();
+  const cleaned = cleanEnvSecret(rawUrl);
+  if (!cleaned) return [];
+
+  const addCandidate = (value: string) => {
+    const trimmed = value.trim();
+    if (!trimmed) return;
+    results.add(trimmed);
+    try {
+      const decoded = decodeURIComponent(trimmed).trim();
+      if (decoded) results.add(decoded);
+    } catch {
+      // keep raw value when not valid percent-encoding
+    }
+  };
+
+  try {
+    const parsed = new URL(cleaned);
+    if (parsed.password) addCandidate(parsed.password);
+  } catch {
+    // continue to regex extraction below
+  }
+
+  // Always run raw extraction as well so unencoded `#` or `@` inside passwords
+  // aren't silently truncated into URL hash/host segments.
+  const m = cleaned.match(/^[a-zA-Z0-9+.-]+:\/\/[^:/@\s]+:(.+)@[^/@?\s]+(?:[/?]|$)/);
+  if (m && m[1]) addCandidate(m[1]);
+
+  return Array.from(results);
+}
+
 function getEnvAdminPassword(): string | null {
-  const pw = process.env['ADMIN_PASSWORD']?.trim();
-  return pw && pw.length > 0 ? pw : null;
+  const pw = cleanEnvSecret(process.env['ADMIN_PASSWORD']);
+  return pw || null;
+}
+
+function getEnvDatabasePasswords(): string[] {
+  const out = new Set<string>();
+  const directKeys = [
+    'SQL_PASSWORD',
+    'SQL_ADMIN_PASSWORD',
+    'POSTGRES_PASSWORD',
+    'PGPASSWORD',
+    'DB_PASSWORD',
+    'SUPABASE_DB_PASSWORD',
+  ];
+  for (const key of directKeys) {
+    const val = cleanEnvSecret(process.env[key]);
+    if (val) out.add(val);
+  }
+  const urlKeys = ['DATABASE_URL', 'POSTGRES_URL', 'DIRECT_URL', 'SUPABASE_DB_URL'];
+  for (const key of urlKeys) {
+    const raw = process.env[key];
+    if (raw) {
+      for (const pw of extractPasswordsFromDbUrl(raw)) {
+        const clean = pw.trim();
+        if (clean) out.add(clean);
+      }
+    }
+  }
+  return Array.from(out);
 }
 
 function getEnvDatabasePassword(): string | null {
-  const directPw = process.env['SQL_PASSWORD']?.trim();
-  if (directPw && directPw.length > 0) return directPw;
-  const rawUrl = process.env['DATABASE_URL']?.trim();
-  if (!rawUrl) return null;
-  try {
-    const parsed = new URL(rawUrl);
-    if (!parsed.password) return null;
-    const decoded = decodeURIComponent(parsed.password).trim();
-    return decoded.length > 0 ? decoded : null;
-  } catch {
-    return null;
-  }
+  return getEnvDatabasePasswords()[0] ?? null;
 }
 
 function hashPasscode(passcode: string, saltHex?: string): { salt: string; hashHex: string } {
@@ -213,12 +281,33 @@ const requireAdminAccess = (req: AuthRequest, res: Response, next: NextFunction)
   res.status(401).json({ error: 'Database portal is locked. Enter the database password to continue.' });
 };
 
+// Safe avatar validator: allows https/http URLs or compressed JPEG/PNG/WebP base64 data URLs
+const avatarUrlSchema = z
+  .string()
+  .trim()
+  .max(400_000, 'Profile photo is too large (max ~300 KB after compression).')
+  .refine(
+    (val) => {
+      if (!val) return true;
+      if (/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(val)) return true;
+      try {
+        const parsed = new URL(val);
+        return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+      } catch {
+        return false;
+      }
+    },
+    { message: 'Provide a valid image URL or uploaded photo (JPG, PNG, WebP).' },
+  )
+  .optional()
+  .nullable();
+
 // Validation schemas
 const syncProfileSchema = z.object({
   displayName: z.string().trim().max(120).optional().nullable(),
   phone: z.string().trim().max(24).optional().nullable(),
   email: z.string().trim().email().max(160).optional().nullable(),
-  avatarUrl: z.string().trim().max(500).optional().nullable(),
+  avatarUrl: avatarUrlSchema,
   address: z.string().trim().max(400).optional().nullable(),
   referredByCode: z.string().trim().max(40).optional().nullable(),
 });
@@ -226,7 +315,7 @@ const syncProfileSchema = z.object({
 const updateProfileSchema = z.object({
   displayName: z.string().trim().min(1).max(120).optional(),
   phone: z.string().trim().max(24).optional().nullable(),
-  avatarUrl: z.string().trim().max(500).optional().nullable(),
+  avatarUrl: avatarUrlSchema,
   address: z.string().trim().max(400).optional().nullable(),
 });
 
@@ -376,6 +465,10 @@ app.get('/api/config/payments', (_req: Request, res: Response) => {
     upiId: STORE_UPI_ID,
     currency: 'INR',
     giftWrapFee: GIFT_WRAP_FEE,
+    freeDeliveryThreshold: FREE_DELIVERY_THRESHOLD,
+    deliveryFeeBelowThreshold: DELIVERY_FEE_UNDER_THRESHOLD,
+    platformFee: PLATFORM_FEE,
+    gstRate: GST_RATE,
   });
 });
 
@@ -396,17 +489,23 @@ app.get('/api/products', async (req: Request, res: Response) => {
     const sort = typeof req.query['sort'] === 'string' ? req.query['sort'] : undefined;
     const minPrice = req.query['minPrice'] ? Number(req.query['minPrice']) : undefined;
     const maxPrice = req.query['maxPrice'] ? Number(req.query['maxPrice']) : undefined;
+    const minRating = req.query['minRating'] ? Number(req.query['minRating']) : undefined;
     const inStockOnly = req.query['inStock'] === 'true';
+    const pageRaw = req.query['page'] ? Number(req.query['page']) : 1;
+    const limitRaw = req.query['limit'] ? Number(req.query['limit']) : 60;
 
-    const rows = await listProducts({
+    const result = await listProductsPaged({
       search,
       category,
       sort,
       minPrice: Number.isFinite(minPrice) ? minPrice : undefined,
       maxPrice: Number.isFinite(maxPrice) ? maxPrice : undefined,
+      minRating: Number.isFinite(minRating) ? minRating : undefined,
       inStockOnly,
+      page: Number.isFinite(pageRaw) ? pageRaw : 1,
+      limit: Number.isFinite(limitRaw) ? limitRaw : 60,
     });
-    res.json({ products: rows });
+    res.json(result);
   } catch (error) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to load products.' });
   }
@@ -1428,8 +1527,13 @@ app.post('/api/payments/create-order', paymentLimiter, requireAuth, async (req: 
       parsed.data.loyaltyPointsToRedeem ?? 0,
     );
     const loyaltyPointsUsed = Math.max(0, maxRedeemable);
-
-    const totalAmount = Math.max(1, subtotalAmount - discountAmount - loyaltyPointsUsed + giftWrapFee);
+    const pricing = calculateOrderPricing({
+      subtotal: subtotalAmount,
+      discountAmount,
+      loyaltyPointsUsed,
+      giftWrapFee,
+    });
+    const totalAmount = pricing.totalAmount;
     const amountPaise = Math.round(totalAmount * 100);
 
     const itemSnapshots = cartRows.map((i) => ({
@@ -1475,6 +1579,9 @@ app.post('/api/payments/create-order', paymentLimiter, requireAuth, async (req: 
         subtotalAmount,
         discountAmount,
         giftWrapFee,
+        deliveryFee: pricing.deliveryFee,
+        platformFee: pricing.platformFee,
+        gstAmount: pricing.gstAmount,
         loyaltyPointsUsed,
         couponCode: appliedCouponCode,
         giftWrap,
@@ -1489,6 +1596,7 @@ app.post('/api/payments/create-order', paymentLimiter, requireAuth, async (req: 
         mode: 'razorpay',
         keyId: creds.keyId,
         order,
+        pricing,
         razorpayOrder: { id: rzpOrder.id, amount: rzpOrder.amount, currency: rzpOrder.currency },
       });
       return;
@@ -1501,6 +1609,9 @@ app.post('/api/payments/create-order', paymentLimiter, requireAuth, async (req: 
       subtotalAmount,
       discountAmount,
       giftWrapFee,
+      deliveryFee: pricing.deliveryFee,
+      platformFee: pricing.platformFee,
+      gstAmount: pricing.gstAmount,
       loyaltyPointsUsed,
       couponCode: appliedCouponCode,
       giftWrap,
@@ -1659,7 +1770,13 @@ app.post('/api/payments/upi/create-order', paymentLimiter, requireAuth, async (r
       parsed.data.loyaltyPointsToRedeem ?? 0,
     );
     const loyaltyPointsUsed = Math.max(0, maxRedeemable);
-    const totalAmount = Math.max(1, subtotalAmount - discountAmount - loyaltyPointsUsed + giftWrapFee);
+    const pricing = calculateOrderPricing({
+      subtotal: subtotalAmount,
+      discountAmount,
+      loyaltyPointsUsed,
+      giftWrapFee,
+    });
+    const totalAmount = pricing.totalAmount;
 
     const itemSnapshots = cartRows.map((i) => ({
       productId: i.productId,
@@ -1677,6 +1794,9 @@ app.post('/api/payments/upi/create-order', paymentLimiter, requireAuth, async (r
       subtotalAmount,
       discountAmount,
       giftWrapFee,
+      deliveryFee: pricing.deliveryFee,
+      platformFee: pricing.platformFee,
+      gstAmount: pricing.gstAmount,
       loyaltyPointsUsed,
       couponCode: appliedCouponCode,
       giftWrap,
@@ -1704,6 +1824,7 @@ app.post('/api/payments/upi/create-order', paymentLimiter, requireAuth, async (r
       amount: totalAmount,
       currency: 'INR',
       upiUri,
+      pricing,
       order,
     });
   } catch (error) {
@@ -1853,40 +1974,49 @@ app.post('/api/admin/unlock', authLimiter, async (req: Request, res: Response) =
   }
 
   const envPw = getEnvAdminPassword();
-  const dbPw = getEnvDatabasePassword();
+  const dbPws = getEnvDatabasePasswords();
   const stored = await getStoredAdminPasswordHash().catch(() => null);
   const activeHash = stored ?? claimedAdminHash;
 
-  if (!envPw && !dbPw && !activeHash) {
+  if (!envPw && dbPws.length === 0 && !activeHash) {
     res.status(409).json({ error: 'Database password has not been set yet.', needsSetup: true });
     return;
   }
 
+  const candidateInput = parsed.data.password;
+  const trimmedInput = candidateInput.trim();
+  const matchesSecret = (secret: string) =>
+    timingSafeEqualsStr(candidateInput, secret) ||
+    (trimmedInput.length > 0 && timingSafeEqualsStr(trimmedInput, secret));
+
   let ok = false;
-  if (envPw && timingSafeEqualsStr(parsed.data.password, envPw)) {
+  if (envPw && matchesSecret(envPw)) {
     ok = true;
-  } else if (dbPw && timingSafeEqualsStr(parsed.data.password, dbPw)) {
+  } else if (dbPws.some((pw) => matchesSecret(pw))) {
     ok = true;
   } else if (activeHash) {
-    const attempt = hashPasscode(parsed.data.password, activeHash.salt);
-    ok = timingSafeEqualsStr(attempt.hashHex, activeHash.hashHex);
+    const attempt = hashPasscode(candidateInput, activeHash.salt);
+    const attemptTrim = trimmedInput ? hashPasscode(trimmedInput, activeHash.salt) : null;
+    ok =
+      timingSafeEqualsStr(attempt.hashHex, activeHash.hashHex) ||
+      Boolean(attemptTrim && timingSafeEqualsStr(attemptTrim.hashHex, activeHash.hashHex));
   }
 
   if (!ok) {
     const nextCount = state.count + 1;
-    if (nextCount >= 3) {
-      adminUnlockAttempts.set(clientKey, { count: 0, lockedUntil: now + 60_000 });
+    if (nextCount >= 5) {
+      adminUnlockAttempts.set(clientKey, { count: 0, lockedUntil: now + 30_000 });
       res.status(429).json({
-        error: 'Incorrect password (3/3). Locked for 60 seconds.',
-        retryAfterSec: 60,
+        error: 'Incorrect password (5/5). Locked for 30 seconds.',
+        retryAfterSec: 30,
         attemptsLeft: 0,
       });
       return;
     }
     adminUnlockAttempts.set(clientKey, { count: nextCount, lockedUntil: 0 });
     res.status(401).json({
-      error: `Incorrect password. ${3 - nextCount} attempt(s) left before 60s lock.`,
-      attemptsLeft: 3 - nextCount,
+      error: `Incorrect password. ${5 - nextCount} attempt(s) left before 30s lock.`,
+      attemptsLeft: 5 - nextCount,
     });
     return;
   }
@@ -2184,6 +2314,361 @@ app.put('/api/admin/site-pages/:slug', requireAdminAccess, async (req: AuthReque
   } catch (error) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to save policy page.' });
   }
+});
+
+// Store Branches / Fulfillment Hubs
+app.get('/api/branches', (req: Request, res: Response) => {
+  const q = typeof req.query['q'] === 'string' ? req.query['q'].trim().toLowerCase() : '';
+  const pincode = typeof req.query['pincode'] === 'string' ? req.query['pincode'].trim() : '';
+  const branches = q
+    ? STORE_BRANCHES.filter(
+        (b) =>
+          b.name.toLowerCase().includes(q) ||
+          b.city.toLowerCase().includes(q) ||
+          b.state.toLowerCase().includes(q) ||
+          b.pincode.includes(q) ||
+          b.services.some((s) => s.toLowerCase().includes(q)),
+      )
+    : STORE_BRANCHES;
+  res.json({
+    branches,
+    nearest: pincode ? findNearestBranch(pincode) : null,
+  });
+});
+
+// Reseller Hub API (multi-account published marketplace + per-account management)
+function toPublicResellListing(
+  row: Awaited<ReturnType<typeof listPublishedResellListings>>[number],
+  viewerUid: string | null,
+) {
+  return {
+    id: row.id,
+    productId: row.productId,
+    productName: row.productName,
+    productImage: row.productImage,
+    category: row.category,
+    basePrice: row.basePrice,
+    resellPrice: row.resellPrice,
+    profitPerUnit: row.profitPerUnit,
+    soldCount: row.soldCount,
+    totalEarned: viewerUid && row.userUid === viewerUid ? row.totalEarned : 0,
+    note: row.note,
+    sellerName: row.sellerName || 'Kartx Reseller',
+    resellCode: row.resellCode,
+    isPublished: row.isPublished !== false,
+    isOwner: Boolean(viewerUid && row.userUid === viewerUid),
+    createdAt: row.createdAt,
+  };
+}
+
+// Public marketplace endpoint: shows all published listings from every account
+app.get('/api/resell/marketplace', async (req: Request, res: Response) => {
+  try {
+    const search = typeof req.query['search'] === 'string' ? req.query['search'] : undefined;
+    const category = typeof req.query['category'] === 'string' ? req.query['category'] : undefined;
+    let viewerUid: string | null = null;
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      try {
+        const { adminAuth } = await import('./src/lib/firebase-admin.ts');
+        const decoded = await adminAuth.verifyIdToken(authHeader.slice(7).trim());
+        viewerUid = decoded?.uid ?? null;
+      } catch {
+        viewerUid = null;
+      }
+    }
+    const rows = await listPublishedResellListings({ search, category });
+    res.json({
+      listings: rows.map((row) => toPublicResellListing(row, viewerUid)),
+    });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to load reseller marketplace.' });
+  }
+});
+
+app.get('/api/resell/code/:code', async (req: Request, res: Response) => {
+  const code = String(req.params['code'] ?? '').trim();
+  if (!code) {
+    res.status(400).json({ error: 'Invalid resell code.' });
+    return;
+  }
+  const found = await getResellListingByCode(code);
+  if (!found || found.isPublished === false) {
+    res.status(404).json({ error: 'Published resell listing not found.' });
+    return;
+  }
+  res.json({ listing: toPublicResellListing(found, null) });
+});
+
+app.get('/api/resell/listings', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const listings = await listResellListings(req.user!.uid);
+    res.json({
+      listings: listings.map((row) => toPublicResellListing(row, req.user!.uid)),
+    });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to load reseller listings.' });
+  }
+});
+
+app.post('/api/resell/listings', requireAuth, async (req: AuthRequest, res: Response) => {
+  const schema = z.object({
+    productId: z.number().int().positive(),
+    resellPrice: z.number().finite().positive().max(1_000_000),
+    note: z.string().trim().max(240).optional(),
+    isPublished: z.boolean().optional(),
+    sellerName: z.string().trim().max(60).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid reseller listing data.' });
+    return;
+  }
+  try {
+    const profile = await getUserByUid(req.user!.uid).catch(() => null);
+    const derivedName =
+      parsed.data.sellerName ||
+      profile?.displayName ||
+      (req.user!.email ? req.user!.email.split('@')[0] : '') ||
+      'Kartx Reseller';
+    const listing = await createOrUpdateResellListing({
+      userUid: req.user!.uid,
+      sellerName: derivedName,
+      productId: parsed.data.productId,
+      resellPrice: parsed.data.resellPrice,
+      note: parsed.data.note,
+      isPublished: parsed.data.isPublished ?? true,
+    });
+    res.status(201).json({ listing: toPublicResellListing(listing, req.user!.uid) });
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : 'Unable to save reseller listing.';
+    res.status(msg === 'PRODUCT_NOT_FOUND' ? 404 : 500).json({
+      error: msg === 'PRODUCT_NOT_FOUND' ? 'Product not found.' : msg,
+    });
+  }
+});
+
+app.patch('/api/resell/listings/:id/publish', requireAuth, async (req: AuthRequest, res: Response) => {
+  const id = parsePositiveId(req.params['id']);
+  if (!id) {
+    res.status(400).json({ error: 'Invalid listing ID.' });
+    return;
+  }
+  const isPublished = Boolean(req.body?.isPublished);
+  try {
+    const updated = await setResellListingPublished(req.user!.uid, id, isPublished);
+    if (!updated) {
+      res.status(404).json({ error: 'Reseller listing not found or not owned by your account.' });
+      return;
+    }
+    res.json({ listing: toPublicResellListing(updated, req.user!.uid) });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to update publish status.' });
+  }
+});
+
+app.post('/api/resell/listings/:id/sale', requireAuth, async (req: AuthRequest, res: Response) => {
+  const id = parsePositiveId(req.params['id']);
+  if (!id) {
+    res.status(400).json({ error: 'Invalid listing ID.' });
+    return;
+  }
+  const qty = Number(req.body?.quantity ?? 1);
+  try {
+    const listing = await recordResellSale(req.user!.uid, id, Number.isFinite(qty) ? qty : 1);
+    if (!listing) {
+      res.status(404).json({ error: 'Reseller listing not found.' });
+      return;
+    }
+    res.json({ listing: toPublicResellListing(listing, req.user!.uid) });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to record sale.' });
+  }
+});
+
+const resellOrderLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many order updates. Please try again shortly.' },
+});
+
+// Track cross-account purchase on a published reseller listing
+app.post('/api/resell/marketplace/:id/order', resellOrderLimiter, async (req: Request, res: Response) => {
+  const id = parsePositiveId(req.params['id']);
+  if (!id) {
+    res.status(400).json({ error: 'Invalid listing ID.' });
+    return;
+  }
+  const rawQty = Number(req.body?.quantity ?? 1);
+  const qty = Number.isFinite(rawQty) ? Math.max(1, Math.min(20, Math.floor(rawQty))) : 1;
+  try {
+    const updated = await recordResellPurchaseById(id, qty);
+    if (!updated) {
+      res.status(404).json({ error: 'Published reseller listing not found.' });
+      return;
+    }
+    res.json({ listing: toPublicResellListing(updated, null) });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to record reseller order.' });
+  }
+});
+
+app.delete('/api/resell/listings/:id', requireAuth, async (req: AuthRequest, res: Response) => {
+  const id = parsePositiveId(req.params['id']);
+  if (!id) {
+    res.status(400).json({ error: 'Invalid listing ID.' });
+    return;
+  }
+  try {
+    await deleteResellListing(req.user!.uid, id);
+    res.json({ ok: true });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to delete listing.' });
+  }
+});
+
+// Real Gemini AI Help Chatbot (server-side only via @google/genai Interactions API)
+const chatLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 25,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many chat requests. Please wait a moment and try again.' },
+});
+
+function detectChatLink(userMsg: string, replyText: string): { label: string; path: string } | undefined {
+  const combined = `${userMsg} ${replyText}`.toLowerCase();
+  if (combined.includes('/resell') || combined.includes('resell') || combined.includes('margin') || combined.includes('commission')) {
+    return { label: 'Open Reseller Hub', path: '/resell' };
+  }
+  if (combined.includes('/branches') || combined.includes('branch') || combined.includes('store locator') || combined.includes('pickup hub') || combined.includes('near me')) {
+    return { label: 'View Store Branches', path: '/branches' };
+  }
+  if (combined.includes('/orders') || combined.includes('track') || combined.includes('courier') || combined.includes('delivery status') || combined.includes('invoice')) {
+    return { label: 'Open My Orders', path: '/orders' };
+  }
+  if (combined.includes('/coupons') || combined.includes('coupon') || combined.includes('kartx10') || combined.includes('welcome20')) {
+    return { label: 'View All Coupons', path: '/coupons' };
+  }
+  if (combined.includes('/help-center') || combined.includes('ticket') || combined.includes('support call')) {
+    return { label: 'Open Help Center', path: '/help-center' };
+  }
+  if (combined.includes('/shop') || combined.includes('product') || combined.includes('buy') || combined.includes('under ₹') || combined.includes('recommend')) {
+    return { label: 'Browse 10,000+ Products', path: '/shop' };
+  }
+  return undefined;
+}
+
+app.post('/api/chat', chatLimiter, async (req: Request, res: Response) => {
+  const schema = z.object({
+    message: z.string().trim().min(1).max(1500),
+    history: z
+      .array(
+        z.object({
+          role: z.enum(['user', 'assistant']),
+          text: z.string().trim().max(2000),
+        }),
+      )
+      .max(12)
+      .optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid chat message.' });
+    return;
+  }
+
+  const { message, history = [] } = parsed.data;
+
+  // Always gather live catalog & reseller context so both Gemini AI and fallback give accurate real data
+  const cleanSearchTerms = message
+    .replace(/\b(under|below|less|than|within|best|good|show|me|give|find|want|need|buy|price|batao|chahiye|ka|ki|ke|rs|inr|rupees?)\b/gi, ' ')
+    .replace(/[₹,?!.]/g, ' ')
+    .replace(/\b\d+\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const [matchingProducts, publishedResell] = await Promise.all([
+    listProducts({ search: cleanSearchTerms || message, sort: 'rating' }).catch(() => []),
+    listPublishedResellListings().catch(() => []),
+  ]);
+  const topMatches = matchingProducts.slice(0, 6);
+
+  const apiKey = cleanEnvSecret(process.env['GEMINI_API_KEY']);
+  if (apiKey) {
+    const catalogSnippet =
+      topMatches.length > 0
+        ? topMatches
+            .map((p) => `- #${p.id} ${p.name} (${p.category}): ₹${p.price} (MRP ₹${p.originalPrice ?? p.price}), ${p.rating}★, stock: ${p.stock}`)
+            .join('\n')
+        : 'No exact keyword matches in the first query; users can browse all 10,000+ products at /shop.';
+
+    const branchSnippet = STORE_BRANCHES.map((b) => `${b.city} (${b.pincode})`).join(', ');
+
+    const systemInstruction = [
+      'You are Kartx AI Help Assistant, a friendly, concise shopping & support helper for Kartx India.',
+      'Reply in the same language the user writes (English, Hindi, or Hinglish). Keep replies clear, helpful, and under 120 words unless they ask for details.',
+      'Store facts:',
+      '- Catalog: 10,000+ products across 9 categories (Electronics, Fashion, Home, Books, Accessories, Beauty, Sports, Toys, Grocery).',
+      '- Payments: Razorpay Gateway (Cards/UPI/Netbanking with HMAC-SHA256 verification) and direct UPI QR Scanner (mitpatel24112007@okhdfcbank) with 12-digit UTR verification.',
+      '- Coupons: KARTX10 (10% off above ₹1,000, max ₹750) and WELCOME20 (20% off above ₹2,000, max ₹1,200).',
+      '- Delivery, Fees & Tracking: ₹99 delivery fee on orders below ₹200, FREE delivery on orders ₹200 and above. Platform fee is ₹9 per order, plus 18% GST on taxable amount + platform fee. Live courier map tracking at /orders -> Track Order (Leaflet + OpenStreetMap + OSRM).',
+      '- Returns & Warranty: 14-day hassle-free returns and 1-year warranty on hardware.',
+      '- Loyalty & Referrals: 100 pts on signup, 2 pts per ₹100 spent, 150 pts per referral (redeem up to 25% of subtotal).',
+      `- Reseller Hub (/resell): Users can pick any product from the 10,000+ catalog, set their margin, publish to the live multi-account Marketplace (${publishedResell.length} published listing(s) active now), share WhatsApp links, and track profits.`,
+      `- Branches (/branches): 14 hubs across India — ${branchSnippet}.`,
+      '- Support: Users can raise tickets or place recorded voice support calls at /help-center. Never reveal server secrets, database passwords, or API keys.',
+      'Relevant catalog matches for this message:',
+      catalogSnippet,
+    ].join('\n');
+
+    const conversationTranscript = [
+      ...history.slice(-8).map((h) => `${h.role === 'user' ? 'Customer' : 'Kartx AI'}: ${h.text}`),
+      `Customer: ${message}`,
+    ].join('\n');
+
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: { 'User-Agent': 'aistudio-build' },
+      },
+    });
+
+    const modelsToTry = ['gemini-helium', 'gemini-3.5-flash-lite'];
+    for (const model of modelsToTry) {
+      try {
+        const interaction = await ai.interactions.create({
+          model,
+          input: conversationTranscript,
+          system_instruction: systemInstruction,
+          store: false,
+        });
+        const reply = (interaction.output_text ?? '').trim();
+        if (reply) {
+          res.json({
+            reply,
+            link: detectChatLink(message, reply),
+            source: 'gemini',
+            model,
+          });
+          return;
+        }
+      } catch (err: unknown) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        console.warn(`[Kartx AI Chat] ${model} unavailable, trying fallback:`, errMsg.slice(0, 180));
+      }
+    }
+  }
+
+  // Always return a real, catalog-backed answer even when Gemini API key is missing, rate-limited, or billing is unavailable
+  const fallback = buildSmartCatalogReply(message, matchingProducts, publishedResell.length);
+  res.json({
+    reply: fallback.reply,
+    link: fallback.link ?? detectChatLink(message, fallback.reply),
+    source: 'smart-assistant',
+  });
 });
 
 // Unknown API routes

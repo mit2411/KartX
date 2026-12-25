@@ -6,6 +6,10 @@ import { createRequire } from 'node:module';
 export const STORE_UPI_ID = 'mitpatel24112007@okhdfcbank';
 export const STORE_UPI_NAME = 'Kartx';
 export const GIFT_WRAP_FEE = 99;
+export const FREE_DELIVERY_THRESHOLD = 200;
+export const DELIVERY_FEE_UNDER_THRESHOLD = 99;
+export const PLATFORM_FEE = 9;
+export const GST_RATE = 0.18;
 
 const require = createRequire(import.meta.url);
 
@@ -193,14 +197,32 @@ export async function resolveOrderItemsAndTotals(userUid, body, sb) {
 
   const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
   const giftWrapFee = body?.giftWrap ? GIFT_WRAP_FEE : 0;
-  const discountAmount = Math.max(0, Math.min(subtotal, Number(body?.discountAmount) || 0));
+  const discountAmount = Math.max(0, Math.min(subtotal, Math.round(Number(body?.discountAmount) || 0)));
   const loyaltyPointsUsed = Math.max(
     0,
-    Math.min(Math.floor(subtotal * 0.25), Number(body?.loyaltyPointsToRedeem) || 0),
+    Math.min(
+      Math.floor(subtotal * 0.25),
+      subtotal - discountAmount,
+      Math.round(Number(body?.loyaltyPointsToRedeem) || 0),
+    ),
   );
-  const totalAmount = Math.max(1, subtotal - discountAmount - loyaltyPointsUsed + giftWrapFee);
+  const taxableSubtotal = Math.max(0, subtotal - discountAmount - loyaltyPointsUsed);
+  const deliveryFee = subtotal > 0 && subtotal < FREE_DELIVERY_THRESHOLD ? DELIVERY_FEE_UNDER_THRESHOLD : 0;
+  const platformFee = subtotal > 0 ? PLATFORM_FEE : 0;
+  const gstAmount = subtotal > 0 ? Math.round((taxableSubtotal + platformFee) * GST_RATE) : 0;
+  const totalAmount = Math.max(1, taxableSubtotal + giftWrapFee + deliveryFee + platformFee + gstAmount);
 
-  return { items, subtotal, giftWrapFee, discountAmount, loyaltyPointsUsed, totalAmount };
+  return {
+    items,
+    subtotal,
+    giftWrapFee,
+    discountAmount,
+    loyaltyPointsUsed,
+    deliveryFee,
+    platformFee,
+    gstAmount,
+    totalAmount,
+  };
 }
 
 export function createOrderSnapshot({ userUid, body, totals, refId, paymentMode }) {
@@ -212,6 +234,9 @@ export function createOrderSnapshot({ userUid, body, totals, refId, paymentMode 
     subtotalAmount: totals.subtotal,
     discountAmount: totals.discountAmount,
     giftWrapFee: totals.giftWrapFee,
+    deliveryFee: totals.deliveryFee,
+    platformFee: totals.platformFee,
+    gstAmount: totals.gstAmount,
     loyaltyPointsUsed: totals.loyaltyPointsUsed,
     loyaltyPointsEarned: Math.max(10, Math.floor(totals.totalAmount / 100) * 2),
     couponCode: body?.couponCode || null,

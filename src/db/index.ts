@@ -37,15 +37,27 @@ export function isDbConnectionError(err: unknown): boolean {
         code === 'ETIMEDOUT' ||
         code === 'EHOSTUNREACH' ||
         code === 'ENETUNREACH' ||
+        code === 'EADDRNOTAVAIL' ||
         code === 'ECONNRESET' ||
+        code === 'ECONNABORTED' ||
+        code === 'EPIPE' ||
         code === 'EAI_AGAIN' ||
+        code === '08001' ||
+        code === '08006' ||
+        code === '28P01' ||
+        code === '3D000' ||
+        code === 'SELF_SIGNED_CERT_IN_CHAIN' ||
         msg.includes('ECONNREFUSED') ||
         msg.includes('ENETUNREACH') ||
         msg.includes('EHOSTUNREACH') ||
+        msg.includes('EADDRNOTAVAIL') ||
         msg.includes('ENOTFOUND') ||
         msg.includes('ETIMEDOUT') ||
         msg.includes('Connection terminated') ||
-        msg.includes('timeout expired')
+        msg.includes('Connection closed') ||
+        msg.includes('timeout expired') ||
+        msg.includes('self-signed certificate') ||
+        msg.includes('SSL/TLS')
       ) {
         return true;
       }
@@ -60,15 +72,12 @@ export function isDbConnectionError(err: unknown): boolean {
   return false;
 }
 
-export function markDbUnavailable(err?: unknown): void {
+export function markDbUnavailable(_err?: unknown): void {
   global._postgresUnavailable = true;
   if (!global._postgresWarned) {
     global._postgresWarned = true;
-    const detail =
-      err instanceof Error ? err.message : typeof err === 'string' ? err : 'unreachable host';
-    console.warn(
-      `[AI Studio] PostgreSQL unreachable (${detail}) — falling back to in-memory catalog store. ` +
-        'For Supabase, use the IPv4 Session/Transaction Pooler URL (*.pooler.supabase.com) instead of the direct IPv6 db.*.supabase.co URL.',
+    console.log(
+      '[Kartx] PostgreSQL unavailable — using built-in in-memory catalog store (9 categories, 45 products).',
     );
   }
 }

@@ -1,10 +1,27 @@
 import { useState, type FormEvent } from 'react';
-import { ArrowRight, Minus, Plus, ShoppingBag, Tag, Trash2, X } from 'lucide-react';
+import {
+  ArrowRight,
+  Bookmark,
+  CheckCircle2,
+  Minus,
+  Plus,
+  ShoppingBag,
+  Sparkles,
+  Tag,
+  Trash2,
+  Truck,
+  X,
+} from 'lucide-react';
 import { Breadcrumbs } from '../components/Breadcrumbs.tsx';
 import { AnimatedMoney } from '../components/MotionPrimitives.tsx';
 import { ProductMedia } from '../components/ProductMedia.tsx';
 import { useApp } from '../lib/context.tsx';
 import { formatMoney } from '../lib/format.ts';
+import {
+  FREE_DELIVERY_THRESHOLD,
+  calculateOrderPricing,
+  getCouponRecommendation,
+} from '../lib/pricing.ts';
 
 export function CartPage() {
   const {
@@ -12,11 +29,13 @@ export function CartPage() {
     cartTotal,
     cartLoading,
     firebaseUser,
+    wishlist,
     currency,
     appliedCoupon,
     setAppliedCoupon,
     updateCartQty,
     removeCartItem,
+    toggleWishlist,
     navigate,
     showToast,
   } = useApp();
@@ -25,15 +44,16 @@ export function CartPage() {
   const [couponError, setCouponError] = useState<string | null>(null);
   const [applying, setApplying] = useState(false);
 
-  const handleApplyCoupon = async (e: FormEvent) => {
-    e.preventDefault();
+  const applyCouponByCode = async (rawCode: string) => {
+    const code = rawCode.trim().toUpperCase();
+    if (!code) return;
     setCouponError(null);
     setApplying(true);
     try {
       const res = await fetch('/api/coupons/validate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: couponInput.trim(), subtotal: cartTotal }),
+        body: JSON.stringify({ code, subtotal: cartTotal }),
       });
       const data = await res.json();
       if (!res.ok || !data.valid) {
@@ -41,11 +61,26 @@ export function CartPage() {
         setAppliedCoupon(null);
         return;
       }
+      setCouponInput(data.coupon.code);
       setAppliedCoupon({ code: data.coupon.code, discountAmount: data.discountAmount });
       showToast(`Applied ${data.coupon.code} — saved ${formatMoney(data.discountAmount, currency)}`, 'success');
     } finally {
       setApplying(false);
     }
+  };
+
+  const handleApplyCoupon = async (e: FormEvent) => {
+    e.preventDefault();
+    await applyCouponByCode(couponInput);
+  };
+
+  const handleSaveForLater = async (productId: number, name: string) => {
+    const alreadySaved = wishlist.some((w) => w.productId === productId);
+    if (!alreadySaved) {
+      await toggleWishlist(productId);
+    }
+    await removeCartItem(productId);
+    showToast(`Moved "${name}" to Wishlist`, 'info');
   };
 
   if (cartLoading && cartItems.length === 0) {
@@ -74,15 +109,63 @@ export function CartPage() {
     );
   }
 
-  const discount = appliedCoupon ? Math.min(appliedCoupon.discountAmount, cartTotal) : 0;
-  const finalTotal = Math.max(0, cartTotal - discount);
+  const rawDiscount = appliedCoupon ? Math.min(appliedCoupon.discountAmount, cartTotal) : 0;
+  const pricing = calculateOrderPricing({
+    subtotal: cartTotal,
+    discountAmount: rawDiscount,
+  });
+  const deliveryProgress = Math.min(
+    100,
+    Math.round((cartTotal / FREE_DELIVERY_THRESHOLD) * 100),
+  );
+  const couponRec = getCouponRecommendation(cartTotal);
+  const shouldSuggestBest =
+    couponRec.best && appliedCoupon?.code !== couponRec.best.code;
 
   return (
     <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 sm:py-10">
       <Breadcrumbs items={[{ label: 'Bag' }]} onNavigate={navigate} />
-      <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-[#1F2937] dark:text-[#F1F5F9]">Your Bag</h1>
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+        <h1 className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-[#1F2937] dark:text-[#F1F5F9]">Your Bag</h1>
+        <span className="text-xs font-medium text-[#6B7280] dark:text-[#94A3B8]">
+          {cartItems.reduce((sum, i) => sum + i.quantity, 0)} item(s) · FREE delivery at {formatMoney(FREE_DELIVERY_THRESHOLD, currency)}+
+        </span>
+      </div>
 
-      <div className="mt-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+      {/* Free Delivery Progress Bar */}
+      <div
+        className={`mt-5 p-4 rounded-xl border transition-colors ${
+          pricing.freeDeliveryUnlocked
+            ? 'bg-emerald-50 dark:bg-emerald-950/25 border-emerald-200 dark:border-emerald-900/50'
+            : 'bg-blue-50 dark:bg-blue-950/25 border-blue-200 dark:border-blue-900/50'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-3 text-xs sm:text-sm font-semibold">
+          <div className="flex items-center gap-2">
+            {pricing.freeDeliveryUnlocked ? (
+              <CheckCircle2 className="w-4 h-4 text-[#16A34A] shrink-0" />
+            ) : (
+              <Truck className="w-4 h-4 text-[#1E3A8A] dark:text-[#0EA5E9] shrink-0" />
+            )}
+            <span className={pricing.freeDeliveryUnlocked ? 'text-emerald-800 dark:text-emerald-200' : 'text-[#1E3A8A] dark:text-blue-200'}>
+              {pricing.freeDeliveryUnlocked
+                ? `FREE Delivery unlocked — you saved ${formatMoney(99, currency)}!`
+                : `Add ${formatMoney(pricing.amountNeededForFreeDelivery, currency)} more to unlock FREE delivery (save ${formatMoney(99, currency)})`}
+            </span>
+          </div>
+          <span className="font-mono text-xs tabular-nums opacity-80">{deliveryProgress}%</span>
+        </div>
+        <div className="mt-2.5 h-2 rounded-full bg-white/80 dark:bg-slate-800 overflow-hidden">
+          <div
+            className={`h-full rounded-full transition-all duration-300 ${
+              pricing.freeDeliveryUnlocked ? 'bg-[#16A34A]' : 'bg-[#1E3A8A] dark:bg-[#0EA5E9]'
+            }`}
+            style={{ width: `${deliveryProgress}%` }}
+          />
+        </div>
+      </div>
+
+      <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         <div className="lg:col-span-8 space-y-4">
           {cartItems.map((item) => (
             <div key={item.productId} className="kartx-card p-4 sm:p-5 flex flex-col sm:flex-row gap-5">
@@ -132,14 +215,24 @@ export function CartPage() {
                       <Plus className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => removeCartItem(item.productId)}
-                    className="inline-flex items-center gap-1.5 text-xs text-gray-500 hover:text-red-600 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Remove</span>
-                  </button>
+                  <div className="flex items-center gap-4">
+                    <button
+                      type="button"
+                      onClick={() => handleSaveForLater(item.productId, item.name)}
+                      className="inline-flex items-center gap-1.5 text-xs text-gray-500 hover:text-[#1E3A8A] dark:hover:text-[#0EA5E9] cursor-pointer"
+                    >
+                      <Bookmark className="w-3.5 h-3.5" />
+                      <span>Save for Later</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeCartItem(item.productId)}
+                      className="inline-flex items-center gap-1.5 text-xs text-gray-500 hover:text-red-600 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Remove</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -173,7 +266,7 @@ export function CartPage() {
             {couponError && <p className="text-xs text-[#DC2626] font-medium">{couponError}</p>}
             {appliedCoupon && (
               <div className="flex items-center justify-between text-xs text-[#16A34A] font-semibold">
-                <span>Applied {appliedCoupon.code} (-{formatMoney(discount, currency)})</span>
+                <span>Applied {appliedCoupon.code} (-{formatMoney(pricing.discountAmount, currency)})</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -185,6 +278,37 @@ export function CartPage() {
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
+            )}
+            {shouldSuggestBest && couponRec.best && (
+              <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 flex items-center justify-between gap-2">
+                <div className="text-[11px] text-amber-900 dark:text-amber-200 leading-snug">
+                  <p className="font-bold flex items-center gap-1">
+                    <Sparkles className="w-3 h-3 text-[#F97316]" />
+                    <span>Best Coupon: {couponRec.best.code}</span>
+                  </p>
+                  <p>Save {formatMoney(couponRec.best.estimatedSavings, currency)} ({couponRec.best.description})</p>
+                </div>
+                <button
+                  type="button"
+                  disabled={applying}
+                  onClick={() => applyCouponByCode(couponRec.best!.code)}
+                  className="px-2.5 py-1.5 rounded-md text-[11px] font-bold bg-[#F97316] text-white hover:bg-orange-600 shrink-0 cursor-pointer disabled:opacity-60"
+                >
+                  Apply
+                </button>
+              </div>
+            )}
+            {!couponRec.best && couponRec.nextUnlock && (
+              <p className="text-[11px] text-[#6B7280] dark:text-[#94A3B8]">
+                Add <strong className="text-[#1F2937] dark:text-slate-200">{formatMoney(couponRec.nextUnlock.amountNeeded, currency)}</strong> more to unlock{' '}
+                <strong className="font-mono text-[#1E3A8A] dark:text-[#0EA5E9]">{couponRec.nextUnlock.code}</strong> ({couponRec.nextUnlock.percent}% off).
+              </p>
+            )}
+            {couponRec.best && couponRec.nextUnlock && (
+              <p className="text-[11px] text-[#6B7280] dark:text-[#94A3B8]">
+                Add <strong className="text-[#1F2937] dark:text-slate-200">{formatMoney(couponRec.nextUnlock.amountNeeded, currency)}</strong> more to upgrade to{' '}
+                <strong className="font-mono text-[#1E3A8A] dark:text-[#0EA5E9]">{couponRec.nextUnlock.code}</strong> ({couponRec.nextUnlock.percent}% off).
+              </p>
             )}
             <button
               type="button"
@@ -198,26 +322,49 @@ export function CartPage() {
           <div className="space-y-2.5 text-sm pt-3 border-t border-[#E5E7EB] dark:border-[#334155]">
             <div className="flex justify-between text-[#6B7280] dark:text-[#94A3B8]">
               <span>Subtotal</span>
-              <span className="font-mono tabular-nums">{formatMoney(cartTotal, currency)}</span>
+              <span className="font-mono tabular-nums">{formatMoney(pricing.subtotal, currency)}</span>
             </div>
-            {discount > 0 && (
+            {pricing.discountAmount > 0 && (
               <div className="flex justify-between text-[#16A34A] font-semibold">
                 <span>Coupon Savings</span>
-                <span className="font-mono tabular-nums">-{formatMoney(discount, currency)}</span>
+                <span className="font-mono tabular-nums">-{formatMoney(pricing.discountAmount, currency)}</span>
               </div>
             )}
             <div className="flex justify-between text-[#6B7280] dark:text-[#94A3B8]">
-              <span>Delivery</span>
-              <span className="text-[#16A34A] font-semibold">
-                {finalTotal >= 999 ? 'Free' : 'Free (₹999+ eligible)'}
-              </span>
+              <span>Delivery Fee</span>
+              {pricing.freeDeliveryUnlocked ? (
+                <span className="text-[#16A34A] font-semibold">
+                  FREE <span className="line-through text-[11px] text-[#6B7280] font-normal">{formatMoney(99, currency)}</span>
+                </span>
+              ) : (
+                <span className="font-mono tabular-nums text-[#1F2937] dark:text-slate-200">
+                  +{formatMoney(pricing.deliveryFee, currency)}
+                </span>
+              )}
+            </div>
+            <div className="flex justify-between text-[#6B7280] dark:text-[#94A3B8]">
+              <span>Platform Fee</span>
+              <span className="font-mono tabular-nums">+{formatMoney(pricing.platformFee, currency)}</span>
+            </div>
+            <div className="flex justify-between text-[#6B7280] dark:text-[#94A3B8]">
+              <span>GST (18%)</span>
+              <span className="font-mono tabular-nums">+{formatMoney(pricing.gstAmount, currency)}</span>
             </div>
           </div>
 
+          {pricing.totalSavings > 0 && (
+            <div className="px-3 py-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 text-xs font-semibold text-[#16A34A]">
+              You save {formatMoney(pricing.totalSavings, currency)} on this order!
+            </div>
+          )}
+
           <div className="pt-4 border-t border-[#E5E7EB] dark:border-[#334155] flex items-center justify-between">
-            <span className="font-display font-bold text-[#1F2937] dark:text-[#F1F5F9]">Total</span>
+            <div>
+              <span className="font-display font-bold text-[#1F2937] dark:text-[#F1F5F9]">Total Payable</span>
+              <p className="text-[11px] text-[#6B7280] dark:text-[#94A3B8]">Incl. delivery, platform fee &amp; GST</p>
+            </div>
             <span className="font-display text-2xl font-extrabold text-[#1E3A8A] dark:text-[#0EA5E9] tabular-nums">
-              <AnimatedMoney amountInr={finalTotal} currency={currency} />
+              <AnimatedMoney amountInr={pricing.totalAmount} currency={currency} />
             </span>
           </div>
 

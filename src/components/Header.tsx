@@ -18,8 +18,10 @@ import {
   ShoppingBag,
   ShoppingCart,
   Smartphone,
+  Store,
   Sun,
   Tag,
+  TrendingUp,
   User,
   X,
 } from 'lucide-react';
@@ -140,6 +142,8 @@ export function Header({
     { label: 'Toys', path: '/category/toys', icon: ShoppingBag },
     { label: 'Grocery', path: '/category/grocery', icon: ShoppingCart },
     { label: 'Offers', path: '/coupons', icon: Tag },
+    { label: 'Resell & Earn', path: '/resell', icon: TrendingUp },
+    { label: 'Branches', path: '/branches', icon: Store },
     { label: 'Help Center', path: '/help-center', icon: Headphones },
   ];
 

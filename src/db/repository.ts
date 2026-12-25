@@ -76,6 +76,12 @@ export async function ensureRuntimeSchema(): Promise<void> {
   if (!runtimeSchemaPromise) {
     runtimeSchemaPromise = (async () => {
       try {
+        await db.execute(sql`SELECT 1`);
+      } catch (err) {
+        markDbUnavailable(err);
+        return;
+      }
+      try {
         await db.execute(sql`
           ALTER TABLE IF EXISTS call_recordings
           ADD COLUMN IF NOT EXISTS transcript_keywords text DEFAULT ''
@@ -93,7 +99,6 @@ export async function ensureRuntimeSchema(): Promise<void> {
           return;
         }
         runtimeSchemaPromise = null;
-        console.warn('Runtime schema check skipped:', err instanceof Error ? err.message : err);
       }
     })();
   }
@@ -134,13 +139,7 @@ export async function ensureCatalogSeeded(): Promise<void> {
           )
           .onConflictDoNothing({ target: sitePages.slug });
       } catch (error) {
-        if (isDbConnectionError(error)) {
-          markDbUnavailable(error);
-          return;
-        }
-        seedPromise = null;
-        console.error('Database seed failed:', error);
-        throw new Error('Unable to initialize store catalog.', { cause: error });
+        markDbUnavailable(error);
       }
     })();
   }
@@ -362,6 +361,7 @@ export async function listProducts(filters?: {
   category?: string;
   minPrice?: number;
   maxPrice?: number;
+  minRating?: number;
   sort?: string;
   inStockOnly?: boolean;
 }) {
@@ -397,6 +397,9 @@ export async function listProducts(filters?: {
     if (typeof filters?.maxPrice === 'number' && filters.maxPrice > 0) {
       conditions.push(lte(products.price, filters.maxPrice));
     }
+    if (typeof filters?.minRating === 'number' && filters.minRating > 0) {
+      conditions.push(gte(products.rating, filters.minRating));
+    }
     if (filters?.inStockOnly) {
       conditions.push(sql`${products.stock} > 0`);
     }
@@ -421,6 +424,36 @@ export async function listProducts(filters?: {
     console.error('Failed to list products:', error);
     throw new Error('Unable to load products right now.', { cause: error });
   }
+}
+
+export async function listProductsPaged(filters?: {
+  search?: string;
+  category?: string;
+  minPrice?: number;
+  maxPrice?: number;
+  minRating?: number;
+  sort?: string;
+  inStockOnly?: boolean;
+  page?: number;
+  limit?: number;
+}) {
+  if (!isDbAvailable()) return memoryStore.listProductsPaged(filters);
+  await ensureCatalogSeeded();
+  if (!isDbAvailable()) return memoryStore.listProductsPaged(filters);
+  const matched = await listProducts(filters);
+  const totalCount = matched.length;
+  const limit = Math.min(200, Math.max(1, Math.floor(filters?.limit ?? 24)));
+  const totalPages = Math.max(1, Math.ceil(totalCount / limit));
+  const page = Math.min(totalPages, Math.max(1, Math.floor(filters?.page ?? 1)));
+  const start = (page - 1) * limit;
+  return {
+    products: matched.slice(start, start + limit),
+    totalCount,
+    catalogTotal: totalCount,
+    page,
+    limit,
+    totalPages,
+  };
 }
 
 
@@ -1187,6 +1220,9 @@ export async function createPendingOrder(params: {
   subtotalAmount: number;
   discountAmount: number;
   giftWrapFee: number;
+  deliveryFee?: number;
+  platformFee?: number;
+  gstAmount?: number;
   loyaltyPointsUsed: number;
   couponCode: string | null;
   giftWrap: boolean;
@@ -1240,7 +1276,12 @@ export async function createPendingOrder(params: {
       note: 'Order registered at Kartx Fulfillment Hub, Ahmedabad.',
     });
 
-    return created;
+    return {
+      ...created,
+      deliveryFee: params.deliveryFee,
+      platformFee: params.platformFee,
+      gstAmount: params.gstAmount,
+    };
   } catch (error) {
     console.error('Failed to create order:', error);
     throw new Error('Unable to create order.', { cause: error });
@@ -2153,4 +2194,44 @@ export async function upsertSitePage(data: {
     })
     .returning();
   return created;
+}
+
+// Reseller Hub Listings
+export async function listResellListings(userUid: string) {
+  return memoryStore.listResellListings(userUid);
+}
+
+export async function listPublishedResellListings(options?: { search?: string; category?: string }) {
+  return memoryStore.listPublishedResellListings(options);
+}
+
+export async function getResellListingByCode(code: string) {
+  return memoryStore.getResellListingByCode(code);
+}
+
+export async function createOrUpdateResellListing(params: {
+  userUid: string;
+  sellerName?: string;
+  productId: number;
+  resellPrice: number;
+  note?: string;
+  isPublished?: boolean;
+}) {
+  return memoryStore.createOrUpdateResellListing(params);
+}
+
+export async function setResellListingPublished(userUid: string, id: number, isPublished: boolean) {
+  return memoryStore.setResellListingPublished(userUid, id, isPublished);
+}
+
+export async function recordResellSale(userUid: string, id: number, quantity = 1) {
+  return memoryStore.recordResellSale(userUid, id, quantity);
+}
+
+export async function recordResellPurchaseById(id: number, quantity = 1) {
+  return memoryStore.recordResellPurchaseById(id, quantity);
+}
+
+export async function deleteResellListing(userUid: string, id: number) {
+  return memoryStore.deleteResellListing(userUid, id);
 }

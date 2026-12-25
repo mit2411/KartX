@@ -135,6 +135,8 @@ export function Footer({
             <div className="space-y-3 text-sm">
               <p className="font-display font-bold text-[#1F2937] dark:text-[#F1F5F9]">Company</p>
               <ul className="space-y-2.5 text-[#6B7280] dark:text-[#94A3B8]">
+                <li><button type="button" onClick={() => onNavigate('/resell')} className="hover:text-[#1E3A8A] dark:hover:text-[#0EA5E9] transition-colors cursor-pointer">Resell &amp; Earn</button></li>
+                <li><button type="button" onClick={() => onNavigate('/branches')} className="hover:text-[#1E3A8A] dark:hover:text-[#0EA5E9] transition-colors cursor-pointer">Store Branches</button></li>
                 <li><button type="button" onClick={() => onNavigate('/about')} className="hover:text-[#1E3A8A] dark:hover:text-[#0EA5E9] transition-colors cursor-pointer">About Us</button></li>
                 <li><button type="button" onClick={() => onNavigate('/help-center')} className="hover:text-[#1E3A8A] dark:hover:text-[#0EA5E9] transition-colors cursor-pointer">Help Center</button></li>
                 <li><button type="button" onClick={() => onNavigate('/contact')} className="hover:text-[#1E3A8A] dark:hover:text-[#0EA5E9] transition-colors cursor-pointer">Contact Us</button></li>

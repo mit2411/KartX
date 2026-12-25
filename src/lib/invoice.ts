@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 import type { Order } from '../types.ts';
 import { formatDateTime } from './format.ts';
+import { calculateOrderPricing } from './pricing.ts';
 
 export function downloadOrderInvoicePdf(order: Order) {
   const doc = new jsPDF();
@@ -11,10 +12,10 @@ export function downloadOrderInvoicePdf(order: Order) {
   doc.setTextColor(255, 255, 255);
   doc.setFontSize(22);
   doc.setFont('helvetica', 'bold');
-  doc.text('KARTLY', 16, 17);
+  doc.text('KARTX', 16, 17);
   doc.setFontSize(10);
   doc.setFont('helvetica', 'normal');
-  doc.text('Shop Smart. Live Better.  |  Tax Invoice', 16, 25);
+  doc.text('Shop Smart. Live Better.  |  GST Tax Invoice', 16, 25);
 
   doc.setTextColor(31, 41, 55);
   doc.setFontSize(11);
@@ -66,29 +67,48 @@ export function downloadOrderInvoicePdf(order: Order) {
   y += 9;
 
   const subtotal = order.subtotalAmount || order.totalAmount;
-  doc.text('Subtotal:', 135, y);
+  const computed = calculateOrderPricing({
+    subtotal,
+    discountAmount: order.discountAmount,
+    loyaltyPointsUsed: order.loyaltyPointsUsed,
+    giftWrapFee: order.giftWrapFee,
+  });
+  const deliveryFee = order.deliveryFee ?? computed.deliveryFee;
+  const platformFee = order.platformFee ?? computed.platformFee;
+  const gstAmount = order.gstAmount ?? computed.gstAmount;
+
+  doc.text('Subtotal:', 130, y);
   doc.text(`INR ${subtotal.toLocaleString('en-IN')}`, 172, y);
   y += 7;
 
   if (order.discountAmount > 0) {
-    doc.text(`Coupon (${order.couponCode ?? 'PROMO'}):`, 135, y);
+    doc.text(`Coupon (${order.couponCode ?? 'PROMO'}):`, 130, y);
     doc.text(`- INR ${order.discountAmount.toLocaleString('en-IN')}`, 172, y);
     y += 7;
   }
   if (order.loyaltyPointsUsed > 0) {
-    doc.text('Loyalty Points Used:', 135, y);
+    doc.text('Loyalty Points Used:', 130, y);
     doc.text(`- INR ${order.loyaltyPointsUsed.toLocaleString('en-IN')}`, 172, y);
     y += 7;
   }
   if (order.giftWrapFee > 0) {
-    doc.text('Gift Wrap:', 135, y);
+    doc.text('Gift Wrap:', 130, y);
     doc.text(`+ INR ${order.giftWrapFee.toLocaleString('en-IN')}`, 172, y);
     y += 7;
   }
+  doc.text('Delivery Fee:', 130, y);
+  doc.text(deliveryFee === 0 ? 'FREE' : `+ INR ${deliveryFee.toLocaleString('en-IN')}`, 172, y);
+  y += 7;
+  doc.text('Platform Fee:', 130, y);
+  doc.text(`+ INR ${platformFee.toLocaleString('en-IN')}`, 172, y);
+  y += 7;
+  doc.text('GST (18%):', 130, y);
+  doc.text(`+ INR ${gstAmount.toLocaleString('en-IN')}`, 172, y);
+  y += 7;
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
-  doc.text('Total Paid:', 135, y + 3);
+  doc.text('Total Paid:', 130, y + 3);
   doc.text(`INR ${order.totalAmount.toLocaleString('en-IN')}`, 172, y + 3);
 
   doc.setFontSize(8.5);

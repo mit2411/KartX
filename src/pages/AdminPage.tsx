@@ -717,7 +717,7 @@ export function AdminPage() {
               <p className="mt-1.5 text-sm text-[#6B7280] dark:text-[#94A3B8] leading-relaxed">
                 {gateMode === 'claim'
                   ? 'Set a custom password (minimum 6 characters). This portal will only open when you enter this password.'
-                  : 'Enter your database password to unlock all tables, orders, users, and store controls.'}
+                  : 'Enter your configured database or admin password (leading/trailing spaces are trimmed automatically).'}
               </p>
             </div>
           </div>

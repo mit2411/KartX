@@ -5,6 +5,7 @@ import { useApp } from '../lib/context.tsx';
 import { authFetch } from '../lib/firebase.ts';
 import { formatDateTime, formatMoney } from '../lib/format.ts';
 import { downloadOrderInvoicePdf } from '../lib/invoice.ts';
+import { calculateOrderPricing } from '../lib/pricing.ts';
 import type { Order } from '../types.ts';
 
 export function OrderConfirmationPage({
@@ -87,6 +88,68 @@ export function OrderConfirmationPage({
             </li>
           ))}
         </ul>
+
+        {(() => {
+          const subtotal = order.subtotalAmount || order.totalAmount;
+          const computed = calculateOrderPricing({
+            subtotal,
+            discountAmount: order.discountAmount,
+            loyaltyPointsUsed: order.loyaltyPointsUsed,
+            giftWrapFee: order.giftWrapFee,
+          });
+          const deliveryFee = order.deliveryFee ?? computed.deliveryFee;
+          const platformFee = order.platformFee ?? computed.platformFee;
+          const gstAmount = order.gstAmount ?? computed.gstAmount;
+          return (
+            <div className="p-4 rounded-xl bg-gray-50 dark:bg-slate-800/60 border border-gray-200 dark:border-slate-700 space-y-2 text-xs sm:text-sm">
+              <p className="font-display font-semibold text-[#1F2937] dark:text-white mb-1">
+                GST Tax Invoice Breakdown
+              </p>
+              <div className="flex justify-between text-gray-600 dark:text-slate-300">
+                <span>Subtotal</span>
+                <span className="font-mono tabular-nums">{formatMoney(subtotal, currency)}</span>
+              </div>
+              {order.discountAmount > 0 && (
+                <div className="flex justify-between text-[#16A34A]">
+                  <span>Coupon ({order.couponCode ?? 'PROMO'})</span>
+                  <span className="font-mono tabular-nums">-{formatMoney(order.discountAmount, currency)}</span>
+                </div>
+              )}
+              {order.loyaltyPointsUsed > 0 && (
+                <div className="flex justify-between text-[#16A34A]">
+                  <span>Loyalty Points Redeemed</span>
+                  <span className="font-mono tabular-nums">-{formatMoney(order.loyaltyPointsUsed, currency)}</span>
+                </div>
+              )}
+              {order.giftWrapFee > 0 && (
+                <div className="flex justify-between text-gray-600 dark:text-slate-300">
+                  <span>Gift Wrap</span>
+                  <span className="font-mono tabular-nums">+{formatMoney(order.giftWrapFee, currency)}</span>
+                </div>
+              )}
+              <div className="flex justify-between text-gray-600 dark:text-slate-300">
+                <span>Delivery Fee</span>
+                <span className={deliveryFee === 0 ? 'font-semibold text-[#16A34A]' : 'font-mono tabular-nums'}>
+                  {deliveryFee === 0 ? 'FREE' : `+${formatMoney(deliveryFee, currency)}`}
+                </span>
+              </div>
+              <div className="flex justify-between text-gray-600 dark:text-slate-300">
+                <span>Platform Fee</span>
+                <span className="font-mono tabular-nums">+{formatMoney(platformFee, currency)}</span>
+              </div>
+              <div className="flex justify-between text-gray-600 dark:text-slate-300">
+                <span>GST (18%)</span>
+                <span className="font-mono tabular-nums">+{formatMoney(gstAmount, currency)}</span>
+              </div>
+              <div className="pt-2 border-t border-gray-200 dark:border-slate-700 flex justify-between font-bold text-[#1F2937] dark:text-white">
+                <span>Total Paid</span>
+                <span className="font-mono tabular-nums text-[#1E3A8A] dark:text-blue-400">
+                  {formatMoney(order.totalAmount, currency)}
+                </span>
+              </div>
+            </div>
+          );
+        })()}
 
         <div className="flex flex-wrap gap-3 pt-2">
           {order.trackingId && (

@@ -311,7 +311,27 @@ export function TrackingPage({ trackingId }: { trackingId: string }) {
 
         {/* Visual Animated Step Timeline */}
         <aside className="lg:col-span-4 kartx-card p-6 space-y-6">
-          <h2 className="font-display text-lg font-extrabold tracking-tight text-[#1F2937] dark:text-[#F1F5F9]">Delivery Progress</h2>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <h2 className="font-display text-lg font-extrabold tracking-tight text-[#1F2937] dark:text-[#F1F5F9]">Delivery Progress</h2>
+              <span className="text-xs font-mono font-bold text-[#16A34A] tabular-nums">
+                {Math.round(((activeStepIdx + 1) / DELIVERY_STEPS.length) * 100)}%
+              </span>
+            </div>
+            <div className="h-2 rounded-full bg-gray-100 dark:bg-slate-800 overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-[#1E3A8A] via-[#0EA5E9] to-[#16A34A] transition-all duration-500"
+                style={{ width: `${Math.round(((activeStepIdx + 1) / DELIVERY_STEPS.length) * 100)}%` }}
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate('/branches')}
+              className="text-[11px] font-semibold text-[#1E3A8A] dark:text-[#0EA5E9] hover:underline cursor-pointer"
+            >
+              Dispatched from Kartx Hub · View all 14 branches →
+            </button>
+          </div>
           <ol className="space-y-4">
             {DELIVERY_STEPS.map((step, idx) => {
               const done = idx <= activeStepIdx;

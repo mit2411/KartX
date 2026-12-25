@@ -17,11 +17,13 @@ import {
 } from './pages/AccountPages.tsx';
 import { AdminPage } from './pages/AdminPage.tsx';
 import { ForgotPasswordPage, LoginPage, ProfilePage } from './pages/AuthPages.tsx';
+import { BranchesPage } from './pages/BranchesPage.tsx';
 import { CartPage } from './pages/CartPage.tsx';
 import { CatalogPage, ComparePage } from './pages/CatalogPages.tsx';
 import { CheckoutPage } from './pages/CheckoutPage.tsx';
 import { HelpCenterPage } from './pages/HelpCenterPage.tsx';
 import { HomePage } from './pages/HomePage.tsx';
+import { ResellPage } from './pages/ResellPage.tsx';
 import {
   AboutPage,
   ContactPage,
@@ -60,6 +62,8 @@ function KartxRouter() {
     if (path === '/shop') return <CatalogPage mode="shop" />;
     if (path === '/search') return <CatalogPage mode="search" />;
     if (path === '/compare') return <ComparePage />;
+    if (path === '/resell') return <ResellPage />;
+    if (path === '/branches') return <BranchesPage />;
 
     const categoryMatch = path.match(/^\/category\/([^/]+)$/);
     if (categoryMatch) {

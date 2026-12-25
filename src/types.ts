@@ -97,6 +97,9 @@ export interface Order {
   subtotalAmount: number;
   discountAmount: number;
   giftWrapFee: number;
+  deliveryFee?: number;
+  platformFee?: number;
+  gstAmount?: number;
   loyaltyPointsUsed: number;
   loyaltyPointsEarned: number;
   couponCode: string | null;

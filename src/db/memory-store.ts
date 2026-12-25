@@ -6,6 +6,7 @@ import {
   SAMPLE_PRODUCTS,
   WAREHOUSE_COORDS,
 } from './seed-data.ts';
+import { generateExtraCatalogProducts, TARGET_CATALOG_SIZE } from './catalog-generator.ts';
 import { DEFAULT_SITE_PAGES } from '../lib/sitePages.ts';
 import {
   emitAdminAlert,
@@ -79,6 +80,9 @@ interface MemOrder {
   subtotalAmount: number;
   discountAmount: number;
   giftWrapFee: number;
+  deliveryFee?: number;
+  platformFee?: number;
+  gstAmount?: number;
   loyaltyPointsUsed: number;
   loyaltyPointsEarned: number;
   couponCode: string | null;
@@ -262,8 +266,63 @@ interface MemSitePage {
   updatedAt: Date;
 }
 
+interface MemResellListing {
+  id: number;
+  userUid: string;
+  sellerName: string;
+  resellCode: string;
+  isPublished: boolean;
+  productId: number;
+  productName: string;
+  productImage: string;
+  category: string;
+  basePrice: number;
+  resellPrice: number;
+  profitPerUnit: number;
+  soldCount: number;
+  totalEarned: number;
+  note: string;
+  createdAt: Date;
+}
+
 // In-memory store — used automatically when PostgreSQL env vars are not configured.
 const nowBase = Date.now();
+const ORIGINAL_MEM_PRODUCTS: MemProduct[] = SAMPLE_PRODUCTS.map((p, idx) => ({
+  id: idx + 1,
+  slug: p.slug,
+  name: p.name,
+  description: p.description,
+  price: p.price,
+  originalPrice: p.originalPrice ?? null,
+  imageUrl: p.imageUrl,
+  stock: p.stock,
+  category: p.category,
+  specs: p.specs,
+  rating: p.rating,
+  reviewCount: p.reviewCount,
+  isFeatured: p.isFeatured,
+  createdAt: new Date(nowBase - (SAMPLE_PRODUCTS.length - idx) * 60_000),
+}));
+const EXTRA_MEM_PRODUCTS: MemProduct[] = generateExtraCatalogProducts(
+  ORIGINAL_MEM_PRODUCTS.length,
+  TARGET_CATALOG_SIZE,
+).map((p) => ({
+  id: p.id,
+  slug: p.slug,
+  name: p.name,
+  description: p.description,
+  price: p.price,
+  originalPrice: p.originalPrice ?? null,
+  imageUrl: p.imageUrl,
+  stock: p.stock,
+  category: p.category,
+  specs: p.specs,
+  rating: p.rating,
+  reviewCount: p.reviewCount,
+  isFeatured: p.isFeatured,
+  createdAt: p.createdAt,
+}));
+const INITIAL_ALL_MEM_PRODUCTS: MemProduct[] = [...ORIGINAL_MEM_PRODUCTS, ...EXTRA_MEM_PRODUCTS];
 
 const state = {
   users: [] as MemUser[],
@@ -274,22 +333,8 @@ const state = {
     imageUrl: c.imageUrl,
     description: c.description,
   })) as MemCategory[],
-  products: SAMPLE_PRODUCTS.map((p, idx) => ({
-    id: idx + 1,
-    slug: p.slug,
-    name: p.name,
-    description: p.description,
-    price: p.price,
-    originalPrice: p.originalPrice ?? null,
-    imageUrl: p.imageUrl,
-    stock: p.stock,
-    category: p.category,
-    specs: p.specs,
-    rating: p.rating,
-    reviewCount: p.reviewCount,
-    isFeatured: p.isFeatured,
-    createdAt: new Date(nowBase - (SAMPLE_PRODUCTS.length - idx) * 60_000),
-  })) as MemProduct[],
+  products: INITIAL_ALL_MEM_PRODUCTS as MemProduct[],
+  resellListings: [] as MemResellListing[],
   cartItems: [] as MemCartItem[],
   orders: [] as MemOrder[],
   orderTracking: [] as MemOrderTracking[],
@@ -326,7 +371,8 @@ const state = {
   appSettings: new Map<string, string>(),
   seq: {
     user: 1,
-    product: SAMPLE_PRODUCTS.length + 1,
+    product: INITIAL_ALL_MEM_PRODUCTS.length + 1,
+    resell: 1,
     cart: 1,
     order: 1,
     tracking: 1,
@@ -520,6 +566,7 @@ export const memoryStore = {
     category?: string;
     minPrice?: number;
     maxPrice?: number;
+    minRating?: number;
     sort?: string;
     inStockOnly?: boolean;
   }) {
@@ -530,24 +577,25 @@ export const memoryStore = {
       const catAmp = cat.replace(/-/g, ' & ');
       rows = rows.filter((p) => {
         const pc = p.category.toLowerCase();
-        return pc === cat || pc === catSpace || pc === catAmp;
+        return pc === cat || pc === catSpace || pc === catAmp || pc.includes(catSpace);
       });
     }
     if (filters?.search && filters.search.trim().length > 0) {
       const q = filters.search.trim().toLowerCase();
-      rows = rows.filter(
-        (p) =>
-          p.name.toLowerCase().includes(q) ||
-          p.description.toLowerCase().includes(q) ||
-          p.category.toLowerCase().includes(q) ||
-          p.specs.toLowerCase().includes(q),
-      );
+      const tokens = q.split(/\s+/).filter(Boolean);
+      rows = rows.filter((p) => {
+        const hay = `${p.name} ${p.category} ${p.specs} ${p.description}`.toLowerCase();
+        return tokens.every((tok) => hay.includes(tok));
+      });
     }
     if (typeof filters?.minPrice === 'number' && filters.minPrice > 0) {
       rows = rows.filter((p) => p.price >= filters.minPrice!);
     }
     if (typeof filters?.maxPrice === 'number' && filters.maxPrice > 0) {
       rows = rows.filter((p) => p.price <= filters.maxPrice!);
+    }
+    if (typeof filters?.minRating === 'number' && filters.minRating > 0) {
+      rows = rows.filter((p) => p.rating >= filters.minRating!);
     }
     if (filters?.inStockOnly) {
       rows = rows.filter((p) => p.stock > 0);
@@ -556,7 +604,7 @@ export const memoryStore = {
     rows.sort((a, b) => {
       if (filters?.sort === 'price_asc') return a.price - b.price || a.id - b.id;
       if (filters?.sort === 'price_desc') return b.price - a.price || a.id - b.id;
-      if (filters?.sort === 'rating') return b.rating - a.rating || a.id - b.id;
+      if (filters?.sort === 'rating') return b.rating - a.rating || b.reviewCount - a.reviewCount || a.id - b.id;
       if (filters?.sort === 'newest')
         return b.createdAt.getTime() - a.createdAt.getTime() || a.id - b.id;
       return Number(b.isFeatured) - Number(a.isFeatured) || a.id - b.id;
@@ -564,9 +612,153 @@ export const memoryStore = {
     return rows;
   },
 
+  async listProductsPaged(filters?: {
+    search?: string;
+    category?: string;
+    minPrice?: number;
+    maxPrice?: number;
+    minRating?: number;
+    sort?: string;
+    inStockOnly?: boolean;
+    page?: number;
+    limit?: number;
+  }) {
+    const matched = await memoryStore.listProducts(filters);
+    const totalCount = matched.length;
+    const limit = Math.min(200, Math.max(1, Math.floor(filters?.limit ?? 24)));
+    const totalPages = Math.max(1, Math.ceil(totalCount / limit));
+    const page = Math.min(totalPages, Math.max(1, Math.floor(filters?.page ?? 1)));
+    const start = (page - 1) * limit;
+    return {
+      products: matched.slice(start, start + limit),
+      totalCount,
+      catalogTotal: state.products.length,
+      page,
+      limit,
+      totalPages,
+    };
+  },
+
   async getProductById(id: number) {
     const found = state.products.find((p) => p.id === id);
     return found ? { ...found } : null;
+  },
+
+  async listResellListings(userUid: string) {
+    return state.resellListings
+      .filter((r) => r.userUid === userUid)
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      .map((r) => ({ ...r }));
+  },
+
+  async listPublishedResellListings(options?: { search?: string; category?: string }) {
+    const q = (options?.search ?? '').trim().toLowerCase();
+    const cat = (options?.category ?? '').trim().toLowerCase();
+    return state.resellListings
+      .filter((r) => r.isPublished !== false)
+      .filter((r) => {
+        if (cat && cat !== 'all' && r.category.toLowerCase() !== cat) return false;
+        if (!q) return true;
+        return (
+          r.productName.toLowerCase().includes(q) ||
+          r.category.toLowerCase().includes(q) ||
+          r.sellerName.toLowerCase().includes(q) ||
+          r.resellCode.toLowerCase().includes(q) ||
+          r.note.toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      .map((r) => ({ ...r }));
+  },
+
+  async getResellListingByCode(code: string) {
+    const clean = code.trim().toUpperCase();
+    if (!clean) return null;
+    const found = state.resellListings.find((r) => r.resellCode.toUpperCase() === clean);
+    return found ? { ...found } : null;
+  },
+
+  async createOrUpdateResellListing(params: {
+    userUid: string;
+    sellerName?: string;
+    productId: number;
+    resellPrice: number;
+    note?: string;
+    isPublished?: boolean;
+  }) {
+    const product = state.products.find((p) => p.id === params.productId);
+    if (!product) throw new Error('PRODUCT_NOT_FOUND');
+    const cleanPrice = Math.max(product.price, Math.round(params.resellPrice));
+    const profitPerUnit = cleanPrice - product.price;
+    const cleanSellerName = (params.sellerName ?? '').trim().slice(0, 60) || 'Kartx Reseller';
+    const isPublished = params.isPublished !== undefined ? Boolean(params.isPublished) : true;
+
+    const existing = state.resellListings.find(
+      (r) => r.userUid === params.userUid && r.productId === params.productId,
+    );
+    if (existing) {
+      existing.resellPrice = cleanPrice;
+      existing.profitPerUnit = profitPerUnit;
+      existing.sellerName = cleanSellerName;
+      existing.isPublished = isPublished;
+      existing.note = (params.note ?? existing.note).slice(0, 240);
+      return { ...existing };
+    }
+
+    const codeSuffix = `${Date.now().toString(36).slice(-3)}${Math.random().toString(36).slice(2, 5)}`.toUpperCase();
+    const created: MemResellListing = {
+      id: state.seq.resell++,
+      userUid: params.userUid,
+      sellerName: cleanSellerName,
+      resellCode: `RS-${codeSuffix}`,
+      isPublished,
+      productId: product.id,
+      productName: product.name,
+      productImage: product.imageUrl,
+      category: product.category,
+      basePrice: product.price,
+      resellPrice: cleanPrice,
+      profitPerUnit,
+      soldCount: 0,
+      totalEarned: 0,
+      note: (params.note ?? '').slice(0, 240),
+      createdAt: new Date(),
+    };
+    state.resellListings.push(created);
+    return { ...created };
+  },
+
+  async setResellListingPublished(userUid: string, id: number, isPublished: boolean) {
+    const existing = state.resellListings.find((r) => r.id === id && r.userUid === userUid);
+    if (!existing) return null;
+    existing.isPublished = Boolean(isPublished);
+    return { ...existing };
+  },
+
+  async recordResellSale(userUid: string, id: number, quantity = 1) {
+    const existing = state.resellListings.find((r) => r.id === id && r.userUid === userUid);
+    if (!existing) return null;
+    const qty = Math.max(1, Math.min(50, Math.floor(quantity)));
+    existing.soldCount += qty;
+    existing.totalEarned += existing.profitPerUnit * qty;
+    return { ...existing };
+  },
+
+  async recordResellPurchaseById(id: number, quantity = 1) {
+    const existing = state.resellListings.find((r) => r.id === id && r.isPublished !== false);
+    if (!existing) return null;
+    const qty = Math.max(1, Math.min(50, Math.floor(quantity)));
+    existing.soldCount += qty;
+    existing.totalEarned += existing.profitPerUnit * qty;
+    return { ...existing };
+  },
+
+  async deleteResellListing(userUid: string, id: number) {
+    const before = state.resellListings.length;
+    state.resellListings = state.resellListings.filter(
+      (r) => !(r.id === id && r.userUid === userUid),
+    );
+    return state.resellListings.length < before;
   },
 
   async getCartForUser(userUid: string) {
@@ -1074,6 +1266,9 @@ export const memoryStore = {
     subtotalAmount: number;
     discountAmount: number;
     giftWrapFee: number;
+    deliveryFee?: number;
+    platformFee?: number;
+    gstAmount?: number;
     loyaltyPointsUsed: number;
     couponCode: string | null;
     giftWrap: boolean;
@@ -1091,6 +1286,9 @@ export const memoryStore = {
       subtotalAmount: params.subtotalAmount,
       discountAmount: params.discountAmount,
       giftWrapFee: params.giftWrapFee,
+      deliveryFee: params.deliveryFee,
+      platformFee: params.platformFee,
+      gstAmount: params.gstAmount,
       loyaltyPointsUsed: params.loyaltyPointsUsed,
       loyaltyPointsEarned: Math.max(10, Math.floor(params.totalAmount / 100) * 2),
       couponCode: params.couponCode,

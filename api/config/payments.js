@@ -1,5 +1,9 @@
 import {
+  DELIVERY_FEE_UNDER_THRESHOLD,
+  FREE_DELIVERY_THRESHOLD,
   GIFT_WRAP_FEE,
+  GST_RATE,
+  PLATFORM_FEE,
   STORE_UPI_ID,
   getRazorpayCredentials,
   sendJson,
@@ -19,5 +23,9 @@ export default async function handler(req, res) {
     upiId: STORE_UPI_ID,
     currency: 'INR',
     giftWrapFee: GIFT_WRAP_FEE,
+    freeDeliveryThreshold: FREE_DELIVERY_THRESHOLD,
+    deliveryFeeBelowThreshold: DELIVERY_FEE_UNDER_THRESHOLD,
+    platformFee: PLATFORM_FEE,
+    gstRate: GST_RATE,
   });
 }

@@ -5,14 +5,21 @@ import {
   Bell,
   Check,
   ChevronDown,
+  Copy,
+  CreditCard,
   Heart,
+  Layers,
+  MapPin,
   Minus,
   Pencil,
   Plus,
+  Share2,
   ShieldCheck,
   ShoppingCart,
   Star,
+  Tag,
   Trash2,
+  TrendingUp,
   Truck,
   X,
   Zap,
@@ -20,11 +27,42 @@ import {
 import { Breadcrumbs } from '../components/Breadcrumbs.tsx';
 import { ProductCard } from '../components/ProductCard.tsx';
 import { ProductMedia } from '../components/ProductMedia.tsx';
+import { findNearestBranch, type StoreBranch } from '../lib/branches.ts';
 import { useApp } from '../lib/context.tsx';
 import { authFetch } from '../lib/firebase.ts';
 import { formatMoney, formatShortDate } from '../lib/format.ts';
+import { calculateOrderPricing, getCouponRecommendation } from '../lib/pricing.ts';
 import { supabase } from '../lib/supabase.ts';
 import type { Product, ProductQuestion, Review } from '../types.ts';
+
+const PRICE_WATCH_STORAGE_KEY = 'kartx-price-watches';
+
+interface PriceWatchEntry {
+  productId: number;
+  name: string;
+  currentPrice: number;
+  targetPrice: number;
+  createdAt: string;
+}
+
+function readPriceWatches(): PriceWatchEntry[] {
+  try {
+    const raw = window.localStorage.getItem(PRICE_WATCH_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writePriceWatches(entries: PriceWatchEntry[]) {
+  try {
+    window.localStorage.setItem(PRICE_WATCH_STORAGE_KEY, JSON.stringify(entries));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 export function ProductDetailPage({ productId }: { productId: number }) {
   const {
@@ -33,6 +71,7 @@ export function ProductDetailPage({ productId }: { productId: number }) {
     wishlist,
     compareIds,
     firebaseUser,
+    searchParams,
     navigate,
     addToCart,
     toggleWishlist,
@@ -40,6 +79,8 @@ export function ProductDetailPage({ productId }: { productId: number }) {
     recordViewed,
     showToast,
   } = useApp();
+
+  const resellOfferPrice = Number(searchParams.get('resell') || 0) || null;
 
   const cachedProduct = useMemo(
     () => allProducts.find((p) => p.id === productId) ?? null,
@@ -66,6 +107,71 @@ export function ProductDetailPage({ productId }: { productId: number }) {
 
   const [alertEmail, setAlertEmail] = useState(firebaseUser?.email ?? '');
   const [alertSaved, setAlertSaved] = useState(false);
+
+  const [pincodeInput, setPincodeInput] = useState('');
+  const [deliveryBranch, setDeliveryBranch] = useState<StoreBranch | null>(null);
+  const [pincodeChecked, setPincodeChecked] = useState(false);
+
+  const [priceWatches, setPriceWatches] = useState<PriceWatchEntry[]>(() => readPriceWatches());
+  const [targetPriceInput, setTargetPriceInput] = useState('');
+  const [linkCopied, setLinkCopied] = useState(false);
+
+  const activeWatch = useMemo(
+    () => priceWatches.find((w) => w.productId === productId) ?? null,
+    [priceWatches, productId],
+  );
+
+  const handleSavePriceWatch = (overrideTarget?: number) => {
+    if (!product) return;
+    const target = Math.round(overrideTarget ?? Number(targetPriceInput));
+    if (!Number.isFinite(target) || target <= 0 || target >= product.price) {
+      showToast(`Enter a target below ${formatMoney(product.price, currency)}`, 'error');
+      return;
+    }
+    const next: PriceWatchEntry[] = [
+      {
+        productId: product.id,
+        name: product.name,
+        currentPrice: product.price,
+        targetPrice: target,
+        createdAt: new Date().toISOString(),
+      },
+      ...priceWatches.filter((w) => w.productId !== product.id),
+    ];
+    setPriceWatches(next);
+    writePriceWatches(next);
+    setTargetPriceInput(String(target));
+    showToast(`Price drop alert set at ${formatMoney(target, currency)}`, 'success');
+  };
+
+  const handleRemovePriceWatch = () => {
+    const next = priceWatches.filter((w) => w.productId !== productId);
+    setPriceWatches(next);
+    writePriceWatches(next);
+    showToast('Price drop alert removed', 'info');
+  };
+
+  const handleCopyShareLink = async () => {
+    const shareUrl = `${window.location.origin}/product/${productId}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setLinkCopied(true);
+      showToast('Product link copied!', 'success');
+      window.setTimeout(() => setLinkCopied(false), 1800);
+    } catch {
+      showToast('Unable to copy link in this browser.', 'error');
+    }
+  };
+
+  const handleCheckPincode = () => {
+    const clean = pincodeInput.trim();
+    if (!/^\d{6}$/.test(clean)) {
+      showToast('Enter a valid 6-digit Indian pincode.', 'error');
+      return;
+    }
+    setDeliveryBranch(findNearestBranch(clean));
+    setPincodeChecked(true);
+  };
 
   useEffect(() => {
     setAlertEmail(firebaseUser?.email ?? '');
@@ -460,9 +566,20 @@ export function ProductDetailPage({ productId }: { productId: number }) {
                   </>
                 )}
               </div>
+              {resellOfferPrice && resellOfferPrice >= product.price && (
+                <div className="mt-2.5 px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 text-xs font-medium text-amber-900 dark:text-amber-200">
+                  Shared Reseller Quote: <strong>{formatMoney(resellOfferPrice, currency)}</strong> · Base Kartx price shown above.
+                </div>
+              )}
               <p className="mt-1 text-xs text-[#6B7280] dark:text-[#94A3B8]">
-                Inclusive of all taxes · Free delivery on orders above ₹999
+                FREE delivery on orders ₹200+ (₹99 below ₹200) · ₹9 platform fee · 18% GST at checkout
               </p>
+              {product.price >= 999 && (
+                <p className="mt-1.5 text-xs font-medium text-[#1E3A8A] dark:text-[#0EA5E9] inline-flex items-center gap-1.5">
+                  <CreditCard className="w-3.5 h-3.5" />
+                  <span>EMI starts at {formatMoney(Math.round(product.price / 6), currency)}/month (6 months)</span>
+                </p>
+              )}
             </div>
 
             {product.stock > 0 ? (
@@ -578,8 +695,194 @@ export function ProductDetailPage({ productId }: { productId: number }) {
               </motion.button>
             </div>
 
+            {/* Quick Share Actions */}
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={handleCopyShareLink}
+                className="py-2 px-3 text-xs font-semibold rounded-[10px] border border-[#E5E7EB] dark:border-[#334155] hover:border-[#1E3A8A] inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              >
+                {linkCopied ? <Check className="w-3.5 h-3.5 text-[#16A34A]" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{linkCopied ? 'Link Copied' : 'Copy Link'}</span>
+              </button>
+              <a
+                href={`https://wa.me/?text=${encodeURIComponent(`Check out ${product.name} for ${formatMoney(product.price, currency)} on Kartx: ${window.location.origin}/product/${product.id}`)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="py-2 px-3 text-xs font-semibold rounded-[10px] border border-emerald-200 dark:border-emerald-900/50 bg-emerald-50 dark:bg-emerald-950/25 text-emerald-800 dark:text-emerald-200 hover:bg-emerald-100 inline-flex items-center justify-center gap-2 transition-colors"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                <span>Share WhatsApp</span>
+              </a>
+            </div>
+
+            {/* Live Bulk Bundle & Coupon Estimator */}
+            {product.stock > 1 && (
+              <div className="p-3.5 rounded-xl bg-[#F9FAFB] dark:bg-[#0F172A] border border-[#E5E7EB] dark:border-[#334155] space-y-2.5">
+                <div className="flex items-center justify-between text-xs font-bold text-[#1F2937] dark:text-slate-100">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Layers className="w-3.5 h-3.5 text-[#1E3A8A] dark:text-[#0EA5E9]" />
+                    <span>Bundle &amp; GST Price Estimator</span>
+                  </span>
+                  <span className="text-[11px] font-medium text-[#6B7280] dark:text-[#94A3B8]">
+                    Real checkout totals
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {[2, 5, 10]
+                    .filter((tier) => tier <= product.stock)
+                    .map((tier) => {
+                      const tierSubtotal = product.price * tier;
+                      const rec = getCouponRecommendation(tierSubtotal);
+                      const tierPricing = calculateOrderPricing({
+                        subtotal: tierSubtotal,
+                        discountAmount: rec.best?.estimatedSavings ?? 0,
+                      });
+                      const active = quantity === tier;
+                      return (
+                        <button
+                          key={tier}
+                          type="button"
+                          onClick={() => setQuantity(tier)}
+                          className={`p-2 rounded-lg border text-left transition-colors cursor-pointer ${
+                            active
+                              ? 'border-[#1E3A8A] bg-blue-50 dark:bg-blue-950/40'
+                              : 'border-[#E5E7EB] dark:border-[#334155] bg-white dark:bg-slate-900 hover:border-[#1E3A8A]'
+                          }`}
+                        >
+                          <p className="text-xs font-bold text-[#1F2937] dark:text-white">Buy {tier}</p>
+                          <p className="text-[11px] font-mono font-semibold text-[#1E3A8A] dark:text-[#0EA5E9] tabular-nums">
+                            {formatMoney(tierPricing.totalAmount, currency)}
+                          </p>
+                          <p className="text-[10px] text-[#16A34A] font-medium truncate">
+                            {rec.best ? `${rec.best.code} (-${rec.best.percent}%)` : tierPricing.freeDeliveryUnlocked ? 'FREE Delivery' : 'Incl. GST'}
+                          </p>
+                        </button>
+                      );
+                    })}
+                </div>
+              </div>
+            )}
+
+            {/* Price Drop Alert Watchlist */}
+            <div className="p-3.5 rounded-xl bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/50 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-amber-900 dark:text-amber-200">
+                  <Tag className="w-3.5 h-3.5 text-[#F97316]" />
+                  <span>Price Drop Watchlist</span>
+                </div>
+                {activeWatch && (
+                  <button
+                    type="button"
+                    onClick={handleRemovePriceWatch}
+                    className="text-[11px] font-semibold text-[#DC2626] hover:underline cursor-pointer"
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+              {activeWatch ? (
+                <p className="text-xs text-amber-900/90 dark:text-amber-200/90">
+                  Alert active: Target <strong>{formatMoney(activeWatch.targetPrice, currency)}</strong>{' '}
+                  (currently {formatMoney(product.price, currency)}). Saved on this device.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap gap-1.5">
+                    {[10, 20].map((pct) => {
+                      const suggested = Math.max(1, Math.floor(product.price * (1 - pct / 100)));
+                      return (
+                        <button
+                          key={pct}
+                          type="button"
+                          onClick={() => handleSavePriceWatch(suggested)}
+                          className="px-2 py-1 rounded-md text-[11px] font-semibold bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 hover:bg-amber-100 cursor-pointer"
+                        >
+                          -{pct}% ({formatMoney(suggested, currency)})
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      type="number"
+                      min={1}
+                      max={product.price - 1}
+                      value={targetPriceInput}
+                      onChange={(e) => setTargetPriceInput(e.target.value)}
+                      placeholder={`Target price (< ${product.price})`}
+                      className="kartx-input flex-1 px-3 py-1.5 text-xs font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleSavePriceWatch()}
+                      className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#F97316] text-white hover:bg-orange-600 cursor-pointer"
+                    >
+                      Watch
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Pincode Delivery Checker (Amazon-style) */}
+            <div className="p-3.5 rounded-xl bg-[#F9FAFB] dark:bg-[#0F172A] border border-[#E5E7EB] dark:border-[#334155] space-y-2.5">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-[#1F2937] dark:text-slate-100">
+                <MapPin className="w-3.5 h-3.5 text-[#F97316]" />
+                <span>Check Delivery &amp; Nearest Branch</span>
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  maxLength={6}
+                  value={pincodeInput}
+                  onChange={(e) => setPincodeInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  onKeyDown={(e) => e.key === 'Enter' && handleCheckPincode()}
+                  placeholder="Enter 6-digit pincode"
+                  className="kartx-input flex-1 px-3 py-1.5 text-xs font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={handleCheckPincode}
+                  className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#1E3A8A] text-white hover:bg-[#1E40AF] cursor-pointer"
+                >
+                  Check
+                </button>
+              </div>
+              {pincodeChecked && deliveryBranch && (
+                <div className="text-[11px] space-y-1 text-emerald-700 dark:text-emerald-300">
+                  <p className="font-semibold">
+                    ✓ Deliverable in 1–2 days via {deliveryBranch.city} Hub ({deliveryBranch.code})
+                  </p>
+                  <p className="text-[#6B7280] dark:text-[#94A3B8]">
+                    Same-day pickup cutoff: {deliveryBranch.sameDayCutoff} · UPI &amp; Razorpay available
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* Resell & Earn Quick Box (Unique Feature) */}
+            <div className="p-3.5 rounded-xl bg-gradient-to-r from-emerald-50 to-teal-50 dark:from-emerald-950/30 dark:to-teal-950/20 border border-emerald-200 dark:border-emerald-900/50 flex items-center justify-between gap-3">
+              <div className="text-xs">
+                <p className="font-bold text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
+                  <TrendingUp className="w-3.5 h-3.5 text-[#16A34A]" />
+                  <span>Resell &amp; Earn</span>
+                </p>
+                <p className="text-emerald-800/80 dark:text-emerald-300/80 mt-0.5">
+                  Est. profit +{formatMoney(Math.round(product.price * 0.25), currency)}/unit at 25% margin
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate(`/resell?product=${product.id}`)}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#16A34A] text-white hover:bg-emerald-700 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Start Reselling
+              </button>
+            </div>
+
             {/* Delivery Info Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
               <div className="p-3 rounded-xl bg-[#F9FAFB] dark:bg-[#0F172A] border border-[#E5E7EB] dark:border-[#334155] flex items-start gap-2.5">
                 <Truck className="w-4 h-4 text-[#1E3A8A] dark:text-[#0EA5E9] shrink-0 mt-0.5" />
                 <div className="text-xs">
@@ -591,7 +894,7 @@ export function ProductDetailPage({ productId }: { productId: number }) {
                 <ShieldCheck className="w-4 h-4 text-[#16A34A] shrink-0 mt-0.5" />
                 <div className="text-xs">
                   <p className="font-semibold text-[#1F2937] dark:text-slate-100">1-Year Warranty</p>
-                  <p className="text-[#6B7280] dark:text-[#94A3B8]">Verified Razorpay checkout</p>
+                  <p className="text-[#6B7280] dark:text-[#94A3B8]">Razorpay &amp; UPI verified</p>
                 </div>
               </div>
             </div>

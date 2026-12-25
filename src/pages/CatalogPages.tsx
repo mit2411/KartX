@@ -24,7 +24,7 @@ interface CatalogPageProps {
   categorySlug?: string;
 }
 
-const ITEMS_PER_PAGE = 8;
+const ITEMS_PER_PAGE = 24;
 
 const CATEGORY_META: Record<
   string,
@@ -125,6 +125,10 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
   const [sortBy, setSortBy] = useState<string>('featured');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [page, setPage] = useState<number>(1);
+  const [serverProducts, setServerProducts] = useState<typeof allProducts | null>(null);
+  const [serverTotal, setServerTotal] = useState<number>(0);
+  const [serverPages, setServerPages] = useState<number>(1);
+  const [fetchingPage, setFetchingPage] = useState(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({
     category: true,
@@ -175,6 +179,58 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
     setPage(1);
   };
 
+  // Server-backed pagination & search over all 10,000+ products
+  useEffect(() => {
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      setFetchingPage(true);
+      try {
+        const params = new URLSearchParams({
+          page: String(page),
+          limit: String(ITEMS_PER_PAGE),
+          sort: sortBy,
+        });
+        const effectiveQuery =
+          subChip && subChip !== 'All'
+            ? [query.trim(), subChip].filter(Boolean).join(' ')
+            : query.trim();
+        if (effectiveQuery) params.set('search', effectiveQuery);
+
+        if (mode === 'category' && categorySlug) {
+          params.set('category', dbCategory?.name ?? categorySlug);
+        } else if (selectedCats.length === 1) {
+          params.set('category', selectedCats[0]);
+        }
+        if (maxPrice < 15000) params.set('maxPrice', String(maxPrice));
+        if (minRating > 0) params.set('minRating', String(minRating));
+        if (inStockOnly) params.set('inStock', 'true');
+
+        const res = await fetch(`/api/products?${params.toString()}`);
+        if (res.ok && !cancelled) {
+          const data = await res.json();
+          if (Array.isArray(data.products)) {
+            setServerProducts(data.products);
+            setServerTotal(typeof data.totalCount === 'number' ? data.totalCount : data.products.length);
+            setServerPages(typeof data.totalPages === 'number' ? data.totalPages : 1);
+            return;
+          }
+        }
+      } catch {
+        // Fallback to local filter below
+      } finally {
+        if (!cancelled) setFetchingPage(false);
+      }
+      if (!cancelled) setServerProducts(null);
+    }, 150);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [page, sortBy, query, subChip, mode, categorySlug, dbCategory, selectedCats, maxPrice, minRating, inStockOnly]);
+
+  // Local fallback if API is offline or multiple categories checked
+  const useLocalFilter = serverProducts === null || (mode !== 'category' && selectedCats.length > 1);
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const chip = subChip.trim().toLowerCase();
@@ -235,12 +291,34 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
     sortBy,
   ]);
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / ITEMS_PER_PAGE));
+  const totalCount = useLocalFilter ? filtered.length : serverTotal;
+  const totalPages = useLocalFilter
+    ? Math.max(1, Math.ceil(filtered.length / ITEMS_PER_PAGE))
+    : Math.max(1, serverPages);
   const safePage = Math.min(page, totalPages);
   const paginated = useMemo(
-    () => filtered.slice((safePage - 1) * ITEMS_PER_PAGE, safePage * ITEMS_PER_PAGE),
-    [filtered, safePage],
+    () =>
+      useLocalFilter
+        ? filtered.slice((safePage - 1) * ITEMS_PER_PAGE, safePage * ITEMS_PER_PAGE)
+        : serverProducts ?? [],
+    [useLocalFilter, filtered, safePage, serverProducts],
   );
+
+  const pageNumbers = useMemo(() => {
+    const pages: (number | '...')[] = [];
+    if (totalPages <= 7) {
+      for (let i = 1; i <= totalPages; i++) pages.push(i);
+      return pages;
+    }
+    pages.push(1);
+    if (safePage > 3) pages.push('...');
+    const start = Math.max(2, safePage - 1);
+    const end = Math.min(totalPages - 1, safePage + 1);
+    for (let i = start; i <= end; i++) pages.push(i);
+    if (safePage < totalPages - 2) pages.push('...');
+    pages.push(totalPages);
+    return pages;
+  }, [safePage, totalPages]);
 
   const wishSet = useMemo(() => new Set(wishlist.map((w) => w.productId)), [wishlist]);
 
@@ -248,7 +326,7 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
     setQuery('');
     setSelectedCats([]);
     setSubChip('All');
-    setMaxPrice(10000);
+    setMaxPrice(15000);
     setMinRating(0);
     setInStockOnly(false);
     setSortBy('featured');
@@ -586,7 +664,7 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
 
               <div className="flex items-center gap-3 flex-wrap">
                 <span className="text-xs font-medium text-gray-600 dark:text-slate-400 tabular-nums whitespace-nowrap">
-                  {filtered.length} {filtered.length === 1 ? 'result' : 'results'}
+                  {totalCount.toLocaleString('en-IN')} {totalCount === 1 ? 'result' : 'results'}
                 </span>
 
                 <select
@@ -682,7 +760,7 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
             )}
 
             {/* Products Grid / List */}
-            {productsLoading ? (
+            {productsLoading || fetchingPage ? (
               <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-4">
                 {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
                   <ShimmerCardSkeleton key={n} />
@@ -765,23 +843,32 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
                   <ChevronLeft className="w-4 h-4" />
                   <span>Previous</span>
                 </button>
-                {Array.from({ length: totalPages }, (_, i) => i + 1).map((num) => (
-                  <button
-                    key={num}
-                    type="button"
-                    onClick={() => {
-                      setPage(num);
-                      window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
-                    className={`w-9 h-9 text-xs font-bold rounded-lg border cursor-pointer tabular-nums ${
-                      num === safePage
-                        ? 'bg-[#1E3A8A] text-white border-[#1E3A8A]'
-                        : 'bg-white dark:bg-slate-900 text-gray-700 dark:text-slate-200 border-gray-300 dark:border-slate-700 hover:border-[#F97316]'
-                    }`}
-                  >
-                    {num}
-                  </button>
-                ))}
+                {pageNumbers.map((num, idx) =>
+                  num === '...' ? (
+                    <span
+                      key={`dots-${idx}`}
+                      className="px-2 text-xs font-bold text-gray-400 select-none"
+                    >
+                      …
+                    </span>
+                  ) : (
+                    <button
+                      key={num}
+                      type="button"
+                      onClick={() => {
+                        setPage(num);
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                      className={`min-w-9 h-9 px-2 text-xs font-bold rounded-lg border cursor-pointer tabular-nums ${
+                        num === safePage
+                          ? 'bg-[#1E3A8A] text-white border-[#1E3A8A]'
+                          : 'bg-white dark:bg-slate-900 text-gray-700 dark:text-slate-200 border-gray-300 dark:border-slate-700 hover:border-[#F97316]'
+                      }`}
+                    >
+                      {num}
+                    </button>
+                  ),
+                )}
                 <button
                   type="button"
                   disabled={safePage >= totalPages}
@@ -820,7 +907,7 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
               onClick={() => setMobileFiltersOpen(false)}
               className="w-full py-2.5 text-sm font-bold text-white bg-[#F97316] rounded-lg cursor-pointer"
             >
-              Show {filtered.length} results
+              Show {totalCount.toLocaleString('en-IN')} results
             </button>
           </div>
           <div className="flex-1" onClick={() => setMobileFiltersOpen(false)} />

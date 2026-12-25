@@ -34,6 +34,7 @@ interface AppContextValue {
   refreshProfile: () => Promise<void>;
   categories: Category[];
   allProducts: Product[];
+  totalProductsCount: number;
   productsLoading: boolean;
   refreshProducts: () => Promise<void>;
   cartItems: CartItem[];
@@ -207,6 +208,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const [categories, setCategories] = useState<Category[]>(INITIAL_CATEGORIES);
   const [allProducts, setAllProducts] = useState<Product[]>(INITIAL_PRODUCTS);
+  const [totalProductsCount, setTotalProductsCount] = useState<number>(10000);
   const [productsLoading, setProductsLoading] = useState(false);
   const [cartItems, setCartItems] = useState<CartItem[]>(() => readLocalCart());
   const [cartTotal, setCartTotal] = useState(() => computeCartTotals(readLocalCart()).totalAmount);
@@ -349,13 +351,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
 
       const [pRes, cRes] = await Promise.all([
-        fetch('/api/products'),
+        fetch('/api/products?limit=60'),
         fetch('/api/categories'),
       ]);
       if (pRes.ok) {
         const pData = await pRes.json();
         if (Array.isArray(pData.products) && pData.products.length > 0) {
           setAllProducts(pData.products);
+        }
+        if (typeof pData.catalogTotal === 'number') {
+          setTotalProductsCount(pData.catalogTotal);
+        } else if (typeof pData.totalCount === 'number') {
+          setTotalProductsCount(pData.totalCount);
         }
       }
       if (cRes.ok) {
@@ -834,6 +841,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         refreshProfile,
         categories,
         allProducts,
+        totalProductsCount,
         productsLoading,
         refreshProducts,
         cartItems,

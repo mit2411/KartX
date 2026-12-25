@@ -134,12 +134,20 @@ export async function handler(event) {
 
     const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
     const giftWrapFee = body.giftWrap ? 99 : 0;
-    const discountAmount = Math.max(0, Math.min(subtotal, Number(body.discountAmount) || 0));
+    const discountAmount = Math.max(0, Math.min(subtotal, Math.round(Number(body.discountAmount) || 0)));
     const loyaltyPointsUsed = Math.max(
       0,
-      Math.min(Math.floor(subtotal * 0.25), Number(body.loyaltyPointsToRedeem) || 0),
+      Math.min(
+        Math.floor(subtotal * 0.25),
+        subtotal - discountAmount,
+        Math.round(Number(body.loyaltyPointsToRedeem) || 0),
+      ),
     );
-    const amountInr = Math.max(1, subtotal - discountAmount - loyaltyPointsUsed + giftWrapFee);
+    const taxableSubtotal = Math.max(0, subtotal - discountAmount - loyaltyPointsUsed);
+    const deliveryFee = subtotal > 0 && subtotal < 200 ? 99 : 0;
+    const platformFee = subtotal > 0 ? 9 : 0;
+    const gstAmount = subtotal > 0 ? Math.round((taxableSubtotal + platformFee) * 0.18) : 0;
+    const amountInr = Math.max(1, taxableSubtotal + giftWrapFee + deliveryFee + platformFee + gstAmount);
     const upiOrderRef = `KRTUPI${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
     const trackingId = `KRT-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
 
@@ -150,6 +158,9 @@ export async function handler(event) {
       subtotalAmount: subtotal,
       discountAmount,
       giftWrapFee,
+      deliveryFee,
+      platformFee,
+      gstAmount,
       loyaltyPointsUsed,
       loyaltyPointsEarned: Math.max(10, Math.floor(amountInr / 100) * 2),
       couponCode: body.couponCode || null,
@@ -272,12 +283,20 @@ export async function handler(event) {
 
   const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
   const giftWrapFee = body.giftWrap ? 99 : 0;
-  const discountAmount = Math.max(0, Math.min(subtotal, Number(body.discountAmount) || 0));
+  const discountAmount = Math.max(0, Math.min(subtotal, Math.round(Number(body.discountAmount) || 0)));
   const loyaltyPointsUsed = Math.max(
     0,
-    Math.min(Math.floor(subtotal * 0.25), Number(body.loyaltyPointsToRedeem) || 0),
+    Math.min(
+      Math.floor(subtotal * 0.25),
+      subtotal - discountAmount,
+      Math.round(Number(body.loyaltyPointsToRedeem) || 0),
+    ),
   );
-  const amountInr = Math.max(1, subtotal - discountAmount - loyaltyPointsUsed + giftWrapFee);
+  const taxableSubtotal = Math.max(0, subtotal - discountAmount - loyaltyPointsUsed);
+  const deliveryFee = subtotal > 0 && subtotal < 200 ? 99 : 0;
+  const platformFee = subtotal > 0 ? 9 : 0;
+  const gstAmount = subtotal > 0 ? Math.round((taxableSubtotal + platformFee) * 0.18) : 0;
+  const amountInr = Math.max(1, taxableSubtotal + giftWrapFee + deliveryFee + platformFee + gstAmount);
   const amountPaise = Math.round(amountInr * 100);
 
   const basicAuth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
@@ -315,6 +334,9 @@ export async function handler(event) {
     subtotalAmount: subtotal,
     discountAmount,
     giftWrapFee,
+    deliveryFee,
+    platformFee,
+    gstAmount,
     loyaltyPointsUsed,
     loyaltyPointsEarned: Math.max(10, Math.floor(amountInr / 100) * 2),
     couponCode: body.couponCode || null,
