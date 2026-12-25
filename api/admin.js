@@ -1,18 +1,71 @@
-import { fetchSupabaseTable, isValidAdminToken } from '../_admin.js';
-import { getSupabaseConfig, sendJson, setCors } from '../_shared.js';
+import {
+  fetchSupabaseTable,
+  getAdminPasswordCandidates,
+  isValidAdminToken,
+  issueAdminToken,
+  timingSafeEqualsStr,
+} from './_admin.js';
+import { getSupabaseConfig, parseBody, sendJson, setCors } from './_shared.js';
 
-export default async function handler(req, res) {
-  if (req.method === 'OPTIONS') {
-    setCors(res);
-    res.statusCode = 204;
-    res.end();
+function getSubRoute(req) {
+  const fromQuery = String(req.query?.__route || '').trim();
+  if (fromQuery) return fromQuery.replace(/^\/+|\/+$/g, '');
+  const u = new URL(req.url || '/', 'http://localhost');
+  const qRoute = (u.searchParams.get('__route') || '').trim();
+  if (qRoute) return qRoute.replace(/^\/+|\/+$/g, '');
+  const pathname = String(u.pathname || '').replace(/^\/+|\/+$/g, '');
+  return pathname.replace(/^api\/admin\/?/i, '').replace(/^\/+|\/+$/g, '');
+}
+
+async function handleStatus(req, res) {
+  const candidates = getAdminPasswordCandidates();
+  sendJson(res, 200, {
+    envConfigured: candidates.length > 0,
+    hasCustomPassword: false,
+    claimed: false,
+    unlocked: isValidAdminToken(req),
+  });
+}
+
+async function handleLock(_req, res) {
+  sendJson(res, 200, { locked: true });
+}
+
+async function handleUnlock(req, res) {
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { error: 'Method not allowed.' });
     return;
   }
+  const body = await parseBody(req);
+  const entered = String(body?.password ?? '');
+  const trimmed = entered.trim();
+  if (!trimmed) {
+    sendJson(res, 400, { error: 'Password is required.' });
+    return;
+  }
+  const candidates = getAdminPasswordCandidates();
+  if (candidates.length === 0) {
+    sendJson(res, 409, {
+      error:
+        'Add ADMIN_PASSWORD (or DATABASE_URL / SQL_PASSWORD) in Vercel Project Settings -> Environment Variables and redeploy.',
+    });
+    return;
+  }
+  const ok = candidates.some(
+    (secret) => timingSafeEqualsStr(entered, secret) || timingSafeEqualsStr(trimmed, secret),
+  );
+  if (!ok) {
+    sendJson(res, 401, { error: 'Incorrect database or admin password.' });
+    return;
+  }
+  sendJson(res, 200, { adminToken: issueAdminToken() });
+}
+
+async function handleAnalytics(req, res) {
   if (!isValidAdminToken(req)) {
     sendJson(res, 401, { error: 'Database portal is locked. Enter the database password to continue.' });
     return;
   }
-
   const sb = getSupabaseConfig();
   if (!sb) {
     sendJson(res, 503, {
@@ -294,4 +347,21 @@ export default async function handler(req, res) {
       createdAt: q.created_at ?? new Date().toISOString(),
     })),
   });
+}
+
+export default async function handler(req, res) {
+  if (req.method === 'OPTIONS') {
+    setCors(res);
+    res.statusCode = 204;
+    res.end();
+    return;
+  }
+
+  const route = getSubRoute(req);
+  if (route === 'status') return handleStatus(req, res);
+  if (route === 'unlock' || route === 'claim') return handleUnlock(req, res);
+  if (route === 'lock') return handleLock(req, res);
+  if (route === 'analytics') return handleAnalytics(req, res);
+
+  sendJson(res, 404, { error: `Unknown admin route: ${route || '/'}` });
 }

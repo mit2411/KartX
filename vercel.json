@@ -3,6 +3,18 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
+      "source": "/api/admin/:path*",
+      "destination": "/api/admin?__route=:path*"
+    },
+    {
+      "source": "/api/resell/:path*",
+      "destination": "/api/resell?__route=:path*"
+    },
+    {
+      "source": "/api/payments/:path*",
+      "destination": "/api/payments?__route=:path*"
+    },
+    {
       "source": "/((?!api/).*)",
       "destination": "/index.html"
     }
