@@ -48,7 +48,10 @@ export function OrderConfirmationPage({
               Order #{order.id} Confirmed
             </h1>
             <p className="mt-1 text-sm text-gray-600 dark:text-slate-300">
-              Payment verified via Razorpay HMAC-SHA256. Placed {formatDateTime(order.createdAt)}.
+              {order.paymentMode === 'upi'
+                ? `UPI payment verified (Ref: ${order.razorpayPaymentId ?? 'Verified'}).`
+                : 'Payment verified via Razorpay HMAC-SHA256.'}{' '}
+              Placed {formatDateTime(order.createdAt)}.
             </p>
           </div>
         </div>

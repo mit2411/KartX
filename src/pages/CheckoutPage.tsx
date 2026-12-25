@@ -1,6 +1,19 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { CheckCircle2, Gift, Lock, X, XCircle } from 'lucide-react';
+import {
+  Check,
+  CheckCircle2,
+  Copy,
+  CreditCard,
+  ExternalLink,
+  Gift,
+  Lock,
+  QrCode,
+  ShieldCheck,
+  X,
+  XCircle,
+} from 'lucide-react';
+import QRCode from 'qrcode';
 import { Breadcrumbs } from '../components/Breadcrumbs.tsx';
 import { geocodeAddressNominatim } from '../components/MapComponents.tsx';
 import { useApp } from '../lib/context.tsx';
@@ -8,6 +21,8 @@ import { authFetch } from '../lib/firebase.ts';
 import { formatMoney } from '../lib/format.ts';
 import { loadRazorpayScript } from '../lib/razorpay.ts';
 import type { Order, SavedAddress, ShippingAddress } from '../types.ts';
+
+const STORE_UPI_ID = 'mitpatel24112007@okhdfcbank';
 
 const DELIVERY_SLOTS = [
   'Tomorrow, 9 AM – 1 PM',
@@ -28,6 +43,7 @@ export function CheckoutPage({ onConfirmed }: { onConfirmed: (order: Order) => v
     razorpayConfigured,
     giftWrapFee,
     refreshCart,
+    clearCart,
     refreshProducts,
     refreshProfile,
     navigate,
@@ -47,6 +63,7 @@ export function CheckoutPage({ onConfirmed }: { onConfirmed: (order: Order) => v
   const [giftWrap, setGiftWrap] = useState(false);
   const [giftMessage, setGiftMessage] = useState('');
   const [redeemPoints, setRedeemPoints] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState<'razorpay' | 'upi'>('razorpay');
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -56,6 +73,21 @@ export function CheckoutPage({ onConfirmed }: { onConfirmed: (order: Order) => v
     amountPaise: number;
   } | null>(null);
   const [demoBusy, setDemoBusy] = useState(false);
+
+  const [upiModal, setUpiModal] = useState<{
+    order: Order;
+    upiId: string;
+    payeeName: string;
+    orderRef: string;
+    amount: number;
+    upiUri: string;
+    qrDataUrl: string;
+  } | null>(null);
+  const [upiUtr, setUpiUtr] = useState('');
+  const [upiConfirmedPaid, setUpiConfirmedPaid] = useState(false);
+  const [upiVerifying, setUpiVerifying] = useState(false);
+  const [upiError, setUpiError] = useState<string | null>(null);
+  const [upiCopied, setUpiCopied] = useState(false);
 
   useEffect(() => {
     if (!firebaseUser) return;
@@ -97,7 +129,7 @@ export function CheckoutPage({ onConfirmed }: { onConfirmed: (order: Order) => v
     );
   }
 
-  if (cartItems.length === 0 && !demoModal) {
+  if (cartItems.length === 0 && !demoModal && !upiModal) {
     return (
       <div className="max-w-[720px] mx-auto px-4 py-20 text-center">
         <h1 className="font-display text-2xl font-bold">Your bag is empty</h1>
@@ -150,14 +182,67 @@ export function CheckoutPage({ onConfirmed }: { onConfirmed: (order: Order) => v
         );
       }
 
+      const shippingPayload = {
+        ...address,
+        lat: coords?.lat ?? 23.0396,
+        lng: coords?.lng ?? 72.566,
+      };
+
+      if (paymentMethod === 'upi') {
+        const upiRes = await authFetch('/api/payments/upi/create-order', {
+          method: 'POST',
+          body: JSON.stringify({
+            paymentMethod: 'upi',
+            shippingAddress: shippingPayload,
+            couponCode: appliedCoupon?.code ?? null,
+            discountAmount: discount,
+            giftWrap,
+            giftMessage: giftWrap ? giftMessage : null,
+            deliverySlot,
+            loyaltyPointsToRedeem: pointsUsed,
+            items: cartItems.map((i) => ({
+              productId: i.productId,
+              name: i.name,
+              price: i.price,
+              quantity: i.quantity,
+              category: i.category,
+              imageUrl: i.imageUrl,
+            })),
+          }),
+        });
+        const upiData = await upiRes.json().catch(() => ({}));
+        if (!upiRes.ok) {
+          setError(upiData.error ?? 'Could not create UPI payment QR.');
+          return;
+        }
+        const upiUri: string =
+          upiData.upiUri ||
+          `upi://pay?pa=${encodeURIComponent(STORE_UPI_ID)}&pn=Kartx&am=${grandTotal.toFixed(2)}&cu=INR`;
+        const qrDataUrl = await QRCode.toDataURL(upiUri, {
+          width: 260,
+          margin: 2,
+          color: { dark: '#0F172A', light: '#FFFFFF' },
+          errorCorrectionLevel: 'M',
+        });
+        setUpiUtr('');
+        setUpiConfirmedPaid(false);
+        setUpiError(null);
+        setUpiModal({
+          order: upiData.order,
+          upiId: upiData.upiId || STORE_UPI_ID,
+          payeeName: upiData.payeeName || 'Kartx',
+          orderRef: upiData.orderRef || upiData.order?.razorpayOrderId || `KRTUPI${upiData.order?.id}`,
+          amount: Number(upiData.amount ?? grandTotal),
+          upiUri,
+          qrDataUrl,
+        });
+        return;
+      }
+
       const res = await authFetch('/api/payments/create-order', {
         method: 'POST',
         body: JSON.stringify({
-          shippingAddress: {
-            ...address,
-            lat: coords?.lat ?? 23.0396,
-            lng: coords?.lng ?? 72.566,
-          },
+          shippingAddress: shippingPayload,
           couponCode: appliedCoupon?.code ?? null,
           giftWrap,
           giftMessage: giftWrap ? giftMessage : null,
@@ -286,6 +371,7 @@ export function CheckoutPage({ onConfirmed }: { onConfirmed: (order: Order) => v
       }
       setDemoModal(null);
       setAppliedCoupon(null);
+      clearCart();
       await Promise.all([refreshCart(true), refreshProducts(), refreshProfile()]);
       onConfirmed(vData.order);
     } catch (err) {
@@ -295,22 +381,90 @@ export function CheckoutPage({ onConfirmed }: { onConfirmed: (order: Order) => v
     }
   };
 
+  const handleUpiCopy = async () => {
+    const id = upiModal?.upiId || STORE_UPI_ID;
+    try {
+      await navigator.clipboard.writeText(id);
+      setUpiCopied(true);
+      showToast('UPI ID copied!', 'success');
+      setTimeout(() => setUpiCopied(false), 1800);
+    } catch {
+      showToast(id, 'info');
+    }
+  };
+
+  const handleUpiVerify = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!upiModal) return;
+    const cleanedUtr = upiUtr.replace(/[\s-]/g, '').trim();
+    if (!/^\d{12}$/.test(cleanedUtr)) {
+      setUpiError('Please enter your exact 12-digit UPI UTR / Reference number.');
+      return;
+    }
+    if (!upiConfirmedPaid) {
+      setUpiError('Please confirm that you have completed the payment.');
+      return;
+    }
+    setUpiError(null);
+    setUpiVerifying(true);
+    try {
+      const res = await authFetch('/api/payments/upi/verify', {
+        method: 'POST',
+        body: JSON.stringify({
+          paymentMethod: 'upi',
+          orderId: upiModal.order.id,
+          utr: cleanedUtr,
+          order: upiModal.order,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setUpiError(data.error ?? 'Unable to verify UPI payment.');
+        return;
+      }
+      setUpiModal(null);
+      setAppliedCoupon(null);
+      clearCart();
+      await Promise.allSettled([refreshCart(true), refreshProducts(), refreshProfile()]);
+      showToast('UPI payment verified! Order confirmed.', 'success');
+      onConfirmed(data.order);
+    } catch (err) {
+      setUpiError(err instanceof Error ? err.message : 'Unable to verify UPI payment.');
+    } finally {
+      setUpiVerifying(false);
+    }
+  };
+
   return (
     <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 sm:py-10">
       <Breadcrumbs items={[{ label: 'Bag', path: '/cart' }, { label: 'Checkout' }]} onNavigate={navigate} />
       <h1 className="font-display text-3xl font-bold text-[#1F2937] dark:text-white">Checkout</h1>
 
-      {!razorpayConfigured && (
+      {paymentMethod === 'razorpay' && !razorpayConfigured && (
         <p className="mt-4 px-4 py-3 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 text-xs text-[#1E3A8A] dark:text-blue-300">
-          Add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in Settings for live Razorpay payments. Test
-          checkout runs full server-side HMAC-SHA256 verification.
+          Add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in Settings for live Razorpay payments, or
+          switch to UPI QR Scanner ({STORE_UPI_ID}) for instant verified checkout.
         </p>
       )}
 
       {error && (
-        <div className="mt-4 px-4 py-3 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700 flex items-center gap-2">
-          <XCircle className="w-4 h-4 shrink-0" />
-          <span>{error}</span>
+        <div className="mt-4 px-4 py-3 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <XCircle className="w-4 h-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+          {paymentMethod === 'razorpay' && (
+            <button
+              type="button"
+              onClick={() => {
+                setPaymentMethod('upi');
+                setError(null);
+              }}
+              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#1E3A8A] text-white cursor-pointer"
+            >
+              Switch to UPI QR
+            </button>
+          )}
         </div>
       )}
 
@@ -471,13 +625,75 @@ export function CheckoutPage({ onConfirmed }: { onConfirmed: (order: Order) => v
             </label>
           )}
 
+          {/* Payment Method Selector */}
+          <div className="space-y-2.5">
+            <h2 className="font-display text-lg font-semibold">Payment Method</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setPaymentMethod('razorpay');
+                  setError(null);
+                }}
+                className={`p-3.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                  paymentMethod === 'razorpay'
+                    ? 'border-[#1E3A8A] bg-blue-50 dark:bg-blue-950/40'
+                    : 'border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900'
+                }`}
+              >
+                <div className="flex items-center gap-2 font-semibold text-sm text-[#1F2937] dark:text-white">
+                  <CreditCard className="w-4 h-4 text-[#1E3A8A] dark:text-blue-400" />
+                  <span>Razorpay Gateway</span>
+                </div>
+                <p className="mt-1 text-xs text-gray-600 dark:text-slate-300">
+                  Cards, Netbanking &amp; UPI
+                </p>
+                <p className="mt-0.5 text-[11px] text-[#16A34A] font-medium">
+                  {razorpayConfigured ? 'Gateway configured' : 'Requires gateway keys'}
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setPaymentMethod('upi');
+                  setError(null);
+                }}
+                className={`p-3.5 rounded-xl border text-left transition-colors cursor-pointer ${
+                  paymentMethod === 'upi'
+                    ? 'border-[#1E3A8A] bg-blue-50 dark:bg-blue-950/40'
+                    : 'border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-900'
+                }`}
+              >
+                <div className="flex items-center gap-2 font-semibold text-sm text-[#1F2937] dark:text-white">
+                  <QrCode className="w-4 h-4 text-[#1E3A8A] dark:text-blue-400" />
+                  <span>UPI QR Scanner</span>
+                </div>
+                <p className="mt-1 text-xs font-mono text-gray-600 dark:text-slate-300 truncate">
+                  {STORE_UPI_ID}
+                </p>
+                <p className="mt-0.5 text-[11px] text-gray-500">
+                  GPay · PhonePe · Paytm · UTR Verified
+                </p>
+              </button>
+            </div>
+          </div>
+
           <button
             type="submit"
             disabled={submitting}
             className="kartx-btn-accent w-full inline-flex items-center justify-center gap-2 py-4 px-6 text-sm sm:text-base font-bold"
           >
-            <Lock className="w-4 h-4" />
-            <span>{submitting ? 'Creating Order...' : `Pay Securely · ${formatMoney(grandTotal, currency)}`}</span>
+            {paymentMethod === 'upi' ? <QrCode className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
+            <span>
+              {submitting
+                ? paymentMethod === 'upi'
+                  ? 'Generating UPI QR...'
+                  : 'Creating Order...'
+                : paymentMethod === 'upi'
+                  ? `Pay via UPI QR · ${formatMoney(grandTotal, currency)}`
+                  : `Pay Securely · ${formatMoney(grandTotal, currency)}`}
+            </span>
           </button>
         </form>
 
@@ -603,6 +819,154 @@ export function CheckoutPage({ onConfirmed }: { onConfirmed: (order: Order) => v
                     Cancel
                   </button>
                 </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {upiModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-50 bg-slate-950/65 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 12 }}
+              transition={{ type: 'spring', stiffness: 380, damping: 28 }}
+              className="w-full max-w-md my-auto bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-[#334155] rounded-2xl shadow-2xl overflow-hidden"
+            >
+              <div className="bg-gradient-to-r from-[#1E3A8A] to-indigo-700 text-white px-6 py-4 flex items-start justify-between">
+                <div>
+                  <p className="text-xs text-blue-200 font-medium">Scan &amp; Pay via UPI</p>
+                  <p className="font-display text-lg font-extrabold tracking-tight">
+                    {upiModal.payeeName}
+                  </p>
+                  <p className="font-mono text-base font-bold mt-0.5 tabular-nums">
+                    {formatMoney(upiModal.amount, currency)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await updateStatus(upiModal.order.id, 'cancelled');
+                    setUpiModal(null);
+                  }}
+                  className="p-1.5 rounded-lg text-blue-200 hover:text-white hover:bg-white/15 cursor-pointer"
+                  aria-label="Close UPI payment modal"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-5 sm:p-6 space-y-4">
+                <div className="flex flex-col items-center">
+                  <div className="p-3 bg-white rounded-2xl border border-gray-200 shadow-sm">
+                    <img
+                      src={upiModal.qrDataUrl}
+                      alt={`UPI QR Code for ${upiModal.upiId}`}
+                      className="w-52 h-52 sm:w-56 sm:h-56 block"
+                    />
+                  </div>
+                  <p className="mt-2.5 text-xs text-gray-500 dark:text-slate-400 text-center">
+                    Scan with Google Pay, PhonePe, Paytm, BHIM or HDFC App
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-gray-50 dark:bg-slate-800 border border-gray-200 dark:border-slate-700">
+                  <div className="min-w-0">
+                    <p className="text-[10px] uppercase tracking-wider text-gray-500 font-semibold">
+                      UPI ID
+                    </p>
+                    <p className="text-xs sm:text-sm font-mono font-semibold text-[#1F2937] dark:text-white truncate">
+                      {upiModal.upiId}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleUpiCopy}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-300 dark:border-slate-600 bg-white dark:bg-slate-900 hover:bg-gray-100 dark:hover:bg-slate-700 cursor-pointer shrink-0"
+                  >
+                    {upiCopied ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-[#16A34A]" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copy</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                <a
+                  href={upiModal.upiUri}
+                  className="w-full py-2.5 text-xs font-semibold text-[#1E3A8A] dark:text-blue-300 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 rounded-lg inline-flex items-center justify-center gap-2 hover:bg-blue-100 dark:hover:bg-blue-950/60"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Open UPI App on Mobile</span>
+                </a>
+
+                <form onSubmit={handleUpiVerify} className="pt-2 border-t border-gray-200 dark:border-slate-700 space-y-3">
+                  <div>
+                    <label
+                      htmlFor="upi-utr-input"
+                      className="block text-xs font-semibold text-[#1F2937] dark:text-slate-200 mb-1"
+                    >
+                      Enter 12-Digit UPI UTR / Transaction Ref No.
+                    </label>
+                    <input
+                      id="upi-utr-input"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={14}
+                      required
+                      value={upiUtr}
+                      onChange={(e) => setUpiUtr(e.target.value.replace(/[^\d]/g, '').slice(0, 12))}
+                      placeholder="e.g. 435912345678"
+                      className="w-full px-3.5 py-2.5 text-sm font-mono tracking-wider bg-white dark:bg-slate-900 border border-gray-300 dark:border-slate-600 rounded-lg tabular-nums"
+                    />
+                    <p className="mt-1 text-[11px] text-gray-500">
+                      Order Ref: <span className="font-mono">{upiModal.orderRef}</span> · Found in your UPI app payment receipt
+                    </p>
+                  </div>
+
+                  <label className="flex items-start gap-2 text-xs text-gray-600 dark:text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={upiConfirmedPaid}
+                      onChange={(e) => setUpiConfirmedPaid(e.target.checked)}
+                      className="mt-0.5 accent-[#16A34A]"
+                    />
+                    <span>
+                      I have paid <strong>{formatMoney(upiModal.amount, currency)}</strong> to{' '}
+                      <span className="font-mono">{upiModal.upiId}</span>.
+                    </span>
+                  </label>
+
+                  {upiError && (
+                    <div className="px-3 py-2 rounded-lg bg-red-50 border border-red-200 text-xs text-red-700 flex items-center gap-2">
+                      <XCircle className="w-4 h-4 shrink-0" />
+                      <span>{upiError}</span>
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={upiVerifying}
+                    className="w-full py-3 text-sm font-bold text-white bg-[#16A34A] hover:bg-green-700 rounded-[10px] inline-flex items-center justify-center gap-2 cursor-pointer transition-colors disabled:opacity-60"
+                  >
+                    <ShieldCheck className="w-4 h-4" />
+                    <span>{upiVerifying ? 'Verifying UTR...' : 'Verify Payment & Confirm Order'}</span>
+                  </button>
+                </form>
               </div>
             </motion.div>
           </motion.div>

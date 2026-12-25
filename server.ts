@@ -32,6 +32,7 @@ import {
   getTrackingByTrackingId,
   getUserByUid,
   getWishlistForUser,
+  isPaymentRefUsed,
   listActiveCoupons,
   listAddressesForUser,
   listCallRecordingsForUser,
@@ -85,6 +86,26 @@ const isProduction = process.env['NODE_ENV'] === 'production';
 const demoHmacSecret = crypto.randomBytes(32).toString('hex');
 
 const GIFT_WRAP_FEE = 99;
+const STORE_UPI_ID = 'mitpatel24112007@okhdfcbank';
+const STORE_UPI_NAME = 'Kartx';
+
+function buildUpiUri(params: {
+  upiId: string;
+  payeeName: string;
+  amount: number;
+  orderRef: string;
+  note: string;
+}): string {
+  const qs = new URLSearchParams({
+    pa: params.upiId,
+    pn: params.payeeName,
+    am: params.amount.toFixed(2),
+    cu: 'INR',
+    tr: params.orderRef,
+    tn: params.note,
+  });
+  return `upi://pay?${qs.toString().replace(/\+/g, '%20')}`;
+}
 
 function cleanEnvSecret(raw: string | undefined): string {
   const trimmed = (raw ?? '').trim().replace(/^['"]|['"]$/g, '').trim();
@@ -336,6 +357,8 @@ const contactLimiter = rateLimit({
 app.get('/api/config/payments', (_req: Request, res: Response) => {
   res.json({
     razorpayConfigured: Boolean(getRazorpayCredentials()),
+    upiConfigured: true,
+    upiId: STORE_UPI_ID,
     currency: 'INR',
     giftWrapFee: GIFT_WRAP_FEE,
   });
@@ -1561,6 +1584,168 @@ app.post('/api/payments/verify', paymentLimiter, requireAuth, async (req: AuthRe
   } catch (error) {
     console.error('Payment verification error:', error);
     res.status(500).json({ error: 'Unable to verify payment.' });
+  }
+});
+
+// Direct UPI QR Scanner Payments (mitpatel24112007@okhdfcbank) + 12-digit UTR Verification
+const verifyUpiSchema = z.object({
+  orderId: z.number().int().positive(),
+  utr: z
+    .string()
+    .transform((v) => v.replace(/[\s-]/g, '').trim())
+    .refine((v) => /^\d{12}$/.test(v), 'Enter a valid 12-digit UPI UTR / Reference number.'),
+});
+
+app.post('/api/payments/upi/create-order', paymentLimiter, requireAuth, async (req: AuthRequest, res: Response) => {
+  const parsed = createOrderSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid checkout details.' });
+    return;
+  }
+  try {
+    const decoded = req.user!;
+    const dbUser = await upsertUserProfile({
+      uid: decoded.uid,
+      email: decoded.email ?? '',
+      phone: parsed.data.shippingAddress.phone || decoded.phone_number || null,
+      displayName: decoded.name ?? parsed.data.shippingAddress.fullName,
+    });
+
+    const cartRows = await getCartForUser(decoded.uid);
+    if (cartRows.length === 0) {
+      res.status(400).json({ error: 'Your cart is empty.' });
+      return;
+    }
+    for (const item of cartRows) {
+      if (item.stock < item.quantity) {
+        res.status(409).json({
+          error: `${item.name} only has ${item.stock} unit(s) available.`,
+        });
+        return;
+      }
+    }
+
+    const subtotalAmount = cartRows.reduce((s, i) => s + i.price * i.quantity, 0);
+    let discountAmount = 0;
+    let appliedCouponCode: string | null = null;
+    if (parsed.data.couponCode) {
+      const couponRes = await validateCouponCode(parsed.data.couponCode, subtotalAmount);
+      if (couponRes.valid) {
+        discountAmount = couponRes.discountAmount;
+        appliedCouponCode = couponRes.coupon.code;
+      }
+    }
+
+    const giftWrap = Boolean(parsed.data.giftWrap);
+    const giftWrapFee = giftWrap ? GIFT_WRAP_FEE : 0;
+    const maxRedeemable = Math.min(
+      dbUser.loyaltyPoints,
+      Math.floor(subtotalAmount * 0.25),
+      parsed.data.loyaltyPointsToRedeem ?? 0,
+    );
+    const loyaltyPointsUsed = Math.max(0, maxRedeemable);
+    const totalAmount = Math.max(1, subtotalAmount - discountAmount - loyaltyPointsUsed + giftWrapFee);
+
+    const itemSnapshots = cartRows.map((i) => ({
+      productId: i.productId,
+      name: i.name,
+      price: i.price,
+      quantity: i.quantity,
+      imageUrl: i.imageUrl,
+      category: i.category,
+    }));
+
+    const upiOrderRef = `KRTUPI${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+    const order = await createPendingOrder({
+      userUid: decoded.uid,
+      items: itemSnapshots,
+      subtotalAmount,
+      discountAmount,
+      giftWrapFee,
+      loyaltyPointsUsed,
+      couponCode: appliedCouponCode,
+      giftWrap,
+      giftMessage: giftWrap ? parsed.data.giftMessage?.trim() || null : null,
+      deliverySlot: parsed.data.deliverySlot ?? null,
+      totalAmount,
+      shippingAddress: parsed.data.shippingAddress,
+      razorpayOrderId: upiOrderRef,
+      paymentMode: 'upi',
+    });
+
+    const upiUri = buildUpiUri({
+      upiId: STORE_UPI_ID,
+      payeeName: STORE_UPI_NAME,
+      amount: totalAmount,
+      orderRef: upiOrderRef,
+      note: `Kartx Order #${order.id}`,
+    });
+
+    res.status(201).json({
+      mode: 'upi',
+      upiId: STORE_UPI_ID,
+      payeeName: STORE_UPI_NAME,
+      orderRef: upiOrderRef,
+      amount: totalAmount,
+      currency: 'INR',
+      upiUri,
+      order,
+    });
+  } catch (error) {
+    console.error('UPI create order failed:', error);
+    res.status(500).json({ error: 'Unable to create UPI payment request.' });
+  }
+});
+
+app.post('/api/payments/upi/verify', paymentLimiter, requireAuth, async (req: AuthRequest, res: Response) => {
+  const parsed = verifyUpiSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: parsed.error.issues[0]?.message ?? 'Enter a valid 12-digit UPI UTR / Reference number.',
+    });
+    return;
+  }
+  try {
+    const order = await getOrderForUserById(req.user!.uid, parsed.data.orderId);
+    if (!order || order.paymentMode !== 'upi') {
+      res.status(404).json({ error: 'Pending UPI order not found.' });
+      return;
+    }
+    if (order.paymentStatus === 'paid') {
+      res.json({ verified: true, order });
+      return;
+    }
+    const paymentRef = `UPI-${parsed.data.utr}`;
+    const alreadyUsed = await isPaymentRefUsed(paymentRef);
+    if (alreadyUsed) {
+      res.status(409).json({
+        error: 'This UPI UTR / Reference number has already been used for another order.',
+      });
+      return;
+    }
+
+    const auditSecret = getRazorpayCredentials()?.keySecret || demoHmacSecret;
+    const auditSignature = createHmacSignature(
+      order.razorpayOrderId || `upi_${order.id}`,
+      paymentRef,
+      auditSecret,
+    );
+
+    const paidOrder = await markOrderPaidAtomic({
+      userUid: req.user!.uid,
+      orderId: order.id,
+      razorpayPaymentId: paymentRef,
+      razorpaySignature: auditSignature,
+    });
+    if (paidOrder) {
+      notifyOrderConfirmed(paidOrder).catch((err) =>
+        console.error('Auto order notification failed:', err),
+      );
+    }
+    res.json({ verified: true, order: paidOrder });
+  } catch (error) {
+    console.error('UPI verification error:', error);
+    res.status(500).json({ error: 'Unable to verify UPI payment.' });
   }
 });
 

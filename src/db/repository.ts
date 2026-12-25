@@ -1195,7 +1195,7 @@ export async function createPendingOrder(params: {
   totalAmount: number;
   shippingAddress: ShippingAddress;
   razorpayOrderId: string;
-  paymentMode: 'razorpay' | 'demo';
+  paymentMode: 'razorpay' | 'demo' | 'upi';
 }) {
   if (!isDbAvailable()) return memoryStore.createPendingOrder(params);
   try {
@@ -1260,6 +1260,25 @@ export async function getOrderForUserById(userUid: string, orderId: number) {
   } catch (error) {
     console.error('Failed to fetch order:', error);
     throw new Error('Unable to load order.', { cause: error });
+  }
+}
+
+
+export async function isPaymentRefUsed(paymentRef: string): Promise<boolean> {
+  if (!isDbAvailable()) return memoryStore.isPaymentRefUsed(paymentRef);
+  try {
+    const [existing] = await db
+      .select({ id: orders.id })
+      .from(orders)
+      .where(and(eq(orders.paymentStatus, 'paid'), eq(orders.razorpayPaymentId, paymentRef.trim())))
+      .limit(1);
+    return Boolean(existing);
+  } catch (error) {
+    if (isDbConnectionError(error)) {
+      markDbUnavailable(error);
+      return memoryStore.isPaymentRefUsed(paymentRef);
+    }
+    return false;
   }
 }
 

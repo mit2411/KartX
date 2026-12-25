@@ -41,6 +41,7 @@ interface AppContextValue {
   cartCount: number;
   cartLoading: boolean;
   refreshCart: (force?: boolean) => Promise<void>;
+  clearCart: () => void;
   addToCart: (product: Product, qty?: number) => Promise<boolean>;
   updateCartQty: (productId: number, qty: number) => Promise<void>;
   removeCartItem: (productId: number) => Promise<void>;
@@ -426,6 +427,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } finally {
       setCartLoading(false);
     }
+  }, [applyCartState]);
+
+  const clearCart = useCallback(() => {
+    cartVersionRef.current += 1;
+    applyCartState([], 0, 0);
   }, [applyCartState]);
 
   const refreshWishlist = useCallback(async () => {
@@ -835,6 +841,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         cartCount,
         cartLoading,
         refreshCart,
+        clearCart,
         addToCart,
         updateCartQty,
         removeCartItem,

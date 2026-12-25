@@ -115,7 +115,7 @@ export interface Order {
   warehouseLng: number;
   deliveryLat: number | null;
   deliveryLng: number | null;
-  paymentMode: 'razorpay' | 'demo';
+  paymentMode: 'razorpay' | 'demo' | 'upi';
   createdAt: string;
 }
 

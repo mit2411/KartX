@@ -1082,7 +1082,7 @@ export const memoryStore = {
     totalAmount: number;
     shippingAddress: ShippingAddress;
     razorpayOrderId: string;
-    paymentMode: 'razorpay' | 'demo';
+    paymentMode: 'razorpay' | 'demo' | 'upi';
   }) {
     const created: MemOrder = {
       id: state.seq.order++,
@@ -1130,6 +1130,15 @@ export const memoryStore = {
   async getOrderForUserById(userUid: string, orderId: number) {
     const found = state.orders.find((o) => o.id === orderId && o.userUid === userUid);
     return found ? { ...found } : null;
+  },
+
+  async isPaymentRefUsed(paymentRef: string): Promise<boolean> {
+    const normalized = paymentRef.trim().toLowerCase();
+    return state.orders.some(
+      (o) =>
+        o.paymentStatus === 'paid' &&
+        (o.razorpayPaymentId ?? '').trim().toLowerCase() === normalized,
+    );
   },
 
   async listOrdersForUser(userUid: string) {

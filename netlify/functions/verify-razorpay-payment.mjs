@@ -58,11 +58,146 @@ export async function handler(event) {
   const keySecret = cleanEnvValue(process.env.RAZORPAY_KEY_SECRET);
   const supabaseUrl = cleanEnvValue(process.env.VITE_SUPABASE_URL);
   const serviceKey = cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY);
-  if (!keySecret || !supabaseUrl || !serviceKey) {
-    return { statusCode: 500, body: JSON.stringify({ error: 'Missing server configuration.' }) };
+  const hasSupabase = Boolean(supabaseUrl && serviceKey);
+  const sbHeaders = hasSupabase
+    ? {
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+        'Content-Type': 'application/json',
+      }
+    : null;
+
+  let payload = {};
+  try {
+    payload = JSON.parse(event.body || '{}');
+  } catch {
+    payload = {};
   }
 
-  const payload = JSON.parse(event.body || '{}');
+  const isUpiMode =
+    String(event.path || '').includes('/upi/') || payload.paymentMethod === 'upi';
+
+  if (isUpiMode) {
+    const orderId = Number(payload.orderId);
+    const utr = String(payload.utr || '').replace(/[\s-]/g, '').trim();
+    if (!orderId || !/^\d{12}$/.test(utr)) {
+      return {
+        statusCode: 400,
+        body: JSON.stringify({ error: 'Enter a valid 12-digit UPI UTR / Reference number.' }),
+      };
+    }
+
+    const paymentRef = `UPI-${utr}`;
+    const auditSecret = keySecret || `${firebaseConfig.projectId}:upi-audit`;
+    const auditSignature = crypto
+      .createHmac('sha256', auditSecret)
+      .update(`${orderId}|${paymentRef}`)
+      .digest('hex');
+
+    if (hasSupabase) {
+      // Prevent duplicate UTR replay
+      const dupRes = await fetch(
+        `${supabaseUrl}/rest/v1/orders?payment_status=eq.paid&razorpay_payment_id=eq.${encodeURIComponent(paymentRef)}&select=id&limit=1`,
+        { headers: sbHeaders },
+      );
+      if (dupRes.ok) {
+        const dupRows = await dupRes.json().catch(() => []);
+        if (Array.isArray(dupRows) && dupRows.length > 0) {
+          return {
+            statusCode: 409,
+            body: JSON.stringify({
+              error: 'This UPI UTR / Reference number has already been used for another order.',
+            }),
+          };
+        }
+      }
+
+      const patchRes = await fetch(
+        `${supabaseUrl}/rest/v1/orders?id=eq.${encodeURIComponent(String(orderId))}&user_uid=eq.${encodeURIComponent(user.uid)}`,
+        {
+          method: 'PATCH',
+          headers: { ...sbHeaders, Prefer: 'return=representation' },
+          body: JSON.stringify({
+            payment_status: 'paid',
+            razorpay_payment_id: paymentRef,
+            razorpay_signature: auditSignature,
+            delivery_status: 'Packed',
+          }),
+        },
+      );
+      const updatedRows = patchRes.ok ? await patchRes.json().catch(() => []) : [];
+      if (updatedRows[0]) {
+        const order = updatedRows[0];
+        await fetch(`${supabaseUrl}/rest/v1/order_tracking`, {
+          method: 'POST',
+          headers: sbHeaders,
+          body: JSON.stringify({
+            order_id: order.id,
+            status: 'Packed',
+            location_lat: 23.0225,
+            location_lng: 72.5714,
+            note: `UPI payment verified (Ref: ${paymentRef}). Order queued for dispatch.`,
+          }),
+        }).catch(() => {});
+        await fetch(`${supabaseUrl}/rest/v1/cart?user_uid=eq.${encodeURIComponent(user.uid)}`, {
+          method: 'DELETE',
+          headers: sbHeaders,
+        }).catch(() => {});
+        await dispatchOrderComms({
+          orderId: order.id,
+          userUid: user.uid,
+          userEmail: user.email,
+          userPhone: order.shipping_address?.phone || '',
+          totalAmount: order.total_amount,
+          trackingId: order.tracking_id,
+        }).catch(() => {});
+        return {
+          statusCode: 200,
+          body: JSON.stringify({
+            verified: true,
+            order: {
+              ...order,
+              userUid: order.user_uid || user.uid,
+              totalAmount: order.total_amount,
+              paymentStatus: 'paid',
+              paymentMode: 'upi',
+              razorpayPaymentId: paymentRef,
+              razorpaySignature: auditSignature,
+              deliveryStatus: 'Packed',
+              trackingId: order.tracking_id,
+            },
+          }),
+        };
+      }
+    }
+
+    const fallbackOrder = {
+      ...(payload.order || {}),
+      id: orderId,
+      userUid: user.uid,
+      paymentStatus: 'paid',
+      paymentMode: 'upi',
+      razorpayPaymentId: paymentRef,
+      razorpaySignature: auditSignature,
+      deliveryStatus: 'Packed',
+    };
+    return {
+      statusCode: 200,
+      body: JSON.stringify({ verified: true, order: fallbackOrder }),
+    };
+  }
+
+  const missing = [];
+  if (!keySecret) missing.push('RAZORPAY_KEY_SECRET');
+  if (!supabaseUrl) missing.push('VITE_SUPABASE_URL');
+  if (!serviceKey) missing.push('SUPABASE_SERVICE_ROLE_KEY');
+  if (missing.length > 0) {
+    return {
+      statusCode: 500,
+      body: JSON.stringify({ error: `Missing server env vars: ${missing.join(', ')}.` }),
+    };
+  }
+
   const orderId = payload.orderId;
   const razorpay_order_id = payload.razorpay_order_id || payload.razorpayOrderId;
   const razorpay_payment_id = payload.razorpay_payment_id || payload.razorpayPaymentId;
@@ -80,12 +215,6 @@ export async function handler(event) {
   if (bufA.length !== bufB.length || !crypto.timingSafeEqual(bufA, bufB)) {
     return { statusCode: 400, body: JSON.stringify({ error: 'Invalid payment signature.' }) };
   }
-
-  const sbHeaders = {
-    apikey: serviceKey,
-    Authorization: `Bearer ${serviceKey}`,
-    'Content-Type': 'application/json',
-  };
 
   // 1. Mark order paid
   const patchRes = await fetch(

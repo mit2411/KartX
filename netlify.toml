@@ -17,6 +17,16 @@
   status = 200
 
 [[redirects]]
+  from = "/api/payments/upi/create-order"
+  to = "/.netlify/functions/create-razorpay-order"
+  status = 200
+
+[[redirects]]
+  from = "/api/payments/upi/verify"
+  to = "/.netlify/functions/verify-razorpay-payment"
+  status = 200
+
+[[redirects]]
   from = "/api/admin/*"
   to = "/.netlify/functions/admin-data"
   status = 200
