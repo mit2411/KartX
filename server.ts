@@ -159,6 +159,21 @@ function getEnvAdminPassword(): string | null {
   return pw && pw.length > 0 ? pw : null;
 }
 
+function getEnvDatabasePassword(): string | null {
+  const directPw = process.env['SQL_PASSWORD']?.trim();
+  if (directPw && directPw.length > 0) return directPw;
+  const rawUrl = process.env['DATABASE_URL']?.trim();
+  if (!rawUrl) return null;
+  try {
+    const parsed = new URL(rawUrl);
+    if (!parsed.password) return null;
+    const decoded = decodeURIComponent(parsed.password).trim();
+    return decoded.length > 0 ? decoded : null;
+  } catch {
+    return null;
+  }
+}
+
 function hashPasscode(passcode: string, saltHex?: string): { salt: string; hashHex: string } {
   const salt = saltHex ?? crypto.randomBytes(16).toString('hex');
   const derived = crypto.scryptSync(passcode, salt, 64).toString('hex');
@@ -1777,9 +1792,9 @@ app.post('/api/payments/status', paymentLimiter, requireAuth, async (req: AuthRe
 
 // Admin password status, one-time claim (only when no env or stored password exists), unlock, change, and lock
 app.get('/api/admin/status', async (req: Request, res: Response) => {
+  const envConfigured = Boolean(getEnvAdminPassword() || getEnvDatabasePassword());
   try {
     const stored = await getStoredAdminPasswordHash();
-    const envConfigured = Boolean(getEnvAdminPassword());
     res.json({
       envConfigured,
       hasCustomPassword: Boolean(stored || claimedAdminHash),
@@ -1788,7 +1803,7 @@ app.get('/api/admin/status', async (req: Request, res: Response) => {
     });
   } catch {
     res.json({
-      envConfigured: Boolean(getEnvAdminPassword()),
+      envConfigured,
       hasCustomPassword: Boolean(claimedAdminHash),
       claimed: Boolean(claimedAdminHash),
       unlocked: isValidAdminToken(req),
@@ -1799,7 +1814,7 @@ app.get('/api/admin/status', async (req: Request, res: Response) => {
 app.post('/api/admin/claim', authLimiter, async (req: Request, res: Response) => {
   try {
     const stored = await getStoredAdminPasswordHash();
-    if (getEnvAdminPassword() || stored || claimedAdminHash) {
+    if (getEnvAdminPassword() || getEnvDatabasePassword() || stored || claimedAdminHash) {
       res.status(409).json({ error: 'Database password is already set.' });
       return;
     }
@@ -1838,16 +1853,19 @@ app.post('/api/admin/unlock', authLimiter, async (req: Request, res: Response) =
   }
 
   const envPw = getEnvAdminPassword();
+  const dbPw = getEnvDatabasePassword();
   const stored = await getStoredAdminPasswordHash().catch(() => null);
   const activeHash = stored ?? claimedAdminHash;
 
-  if (!envPw && !activeHash) {
+  if (!envPw && !dbPw && !activeHash) {
     res.status(409).json({ error: 'Database password has not been set yet.', needsSetup: true });
     return;
   }
 
   let ok = false;
   if (envPw && timingSafeEqualsStr(parsed.data.password, envPw)) {
+    ok = true;
+  } else if (dbPw && timingSafeEqualsStr(parsed.data.password, dbPw)) {
     ok = true;
   } else if (activeHash) {
     const attempt = hashPasscode(parsed.data.password, activeHash.salt);

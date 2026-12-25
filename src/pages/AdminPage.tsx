@@ -463,7 +463,6 @@ export function AdminPage() {
   const [pwModalOpen, setPwModalOpen] = useState(false);
   const [curPw, setCurPw] = useState('');
   const [newPw, setNewPw] = useState('');
-  const [confirmPw, setConfirmPw] = useState('');
   const [pwBusy, setPwBusy] = useState(false);
   const [pwError, setPwError] = useState<string | null>(null);
 
@@ -472,7 +471,6 @@ export function AdminPage() {
   const [gateLoading, setGateLoading] = useState(!hasAccess);
   const [gateMode, setGateMode] = useState<'unlock' | 'claim'>('unlock');
   const [gatePassword, setGatePassword] = useState('');
-  const [gateConfirm, setGateConfirm] = useState('');
   const [gateShowPw, setGateShowPw] = useState(false);
   const [gateBusy, setGateBusy] = useState(false);
   const [gateError, setGateError] = useState<string | null>(null);
@@ -516,15 +514,9 @@ export function AdminPage() {
     e.preventDefault();
     if (gateLockSec > 0) return;
     setGateError(null);
-    if (gateMode === 'claim') {
-      if (gatePassword.length < 6) {
-        setGateError('Password must be at least 6 characters.');
-        return;
-      }
-      if (gatePassword !== gateConfirm) {
-        setGateError('Passwords do not match.');
-        return;
-      }
+    if (gateMode === 'claim' && gatePassword.length < 6) {
+      setGateError('Password must be at least 6 characters.');
+      return;
     }
     setGateBusy(true);
     try {
@@ -550,7 +542,6 @@ export function AdminPage() {
       }
       setAdminToken(payload.adminToken);
       setGatePassword('');
-      setGateConfirm('');
       setGateError(null);
       setGateLockSec(0);
       showToast(
@@ -778,27 +769,6 @@ export function AdminPage() {
                 </div>
               </div>
 
-              {gateMode === 'claim' && (
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-semibold text-[#1F2937] dark:text-slate-200">
-                    Confirm Password
-                  </label>
-                  <div className="relative">
-                    <ShieldCheck className="w-4 h-4 text-[#6B7280] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type={gateShowPw ? 'text' : 'password'}
-                      required
-                      disabled={gateBusy}
-                      minLength={6}
-                      value={gateConfirm}
-                      onChange={(e) => setGateConfirm(e.target.value)}
-                      placeholder="Re-enter database password"
-                      className="kartx-input w-full pl-10 pr-3.5 py-2.5 text-sm disabled:opacity-60"
-                    />
-                  </div>
-                </div>
-              )}
-
               <button
                 type="submit"
                 disabled={gateBusy || gateLockSec > 0}
@@ -888,10 +858,6 @@ export function AdminPage() {
       setPwError('New password must be at least 6 characters.');
       return;
     }
-    if (newPw !== confirmPw) {
-      setPwError('New passwords do not match.');
-      return;
-    }
     setPwBusy(true);
     try {
       const res = await adminFetch('/api/admin/password', {
@@ -908,7 +874,6 @@ export function AdminPage() {
       setPwModalOpen(false);
       setCurPw('');
       setNewPw('');
-      setConfirmPw('');
     } catch {
       setPwError('Unable to reach server.');
     } finally {
@@ -1107,7 +1072,6 @@ export function AdminPage() {
               setPwError(null);
               setCurPw('');
               setNewPw('');
-              setConfirmPw('');
               setPwModalOpen(true);
             }}
             className="kartx-btn-secondary inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold"
@@ -2062,15 +2026,6 @@ export function AdminPage() {
                   value={newPw}
                   onChange={(e) => setNewPw(e.target.value)}
                   placeholder="New password (min 6 chars)"
-                  className="kartx-input w-full px-3.5 py-2.5 text-sm"
-                />
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={confirmPw}
-                  onChange={(e) => setConfirmPw(e.target.value)}
-                  placeholder="Confirm new password"
                   className="kartx-input w-full px-3.5 py-2.5 text-sm"
                 />
                 <button
