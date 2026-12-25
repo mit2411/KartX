@@ -251,6 +251,10 @@ export function ResellPage() {
         method: 'POST',
         body: JSON.stringify({
           productId: selectedProduct.id,
+          productName: selectedProduct.name,
+          productImage: selectedProduct.imageUrl,
+          category: selectedProduct.category,
+          basePrice: selectedProduct.price,
           resellPrice: resellPriceNum,
           note: note.trim() || undefined,
           isPublished: publishNow,

@@ -493,9 +493,20 @@ export function AdminPage() {
     setGateLoading(true);
     setGateError(null);
     fetch('/api/admin/status')
-      .then((r) => r.json())
+      .then(async (r) => {
+        const text = await r.text();
+        try {
+          return JSON.parse(text);
+        } catch {
+          return null;
+        }
+      })
       .then((status) => {
         if (cancelled) return;
+        if (!status || typeof status !== 'object') {
+          setGateMode('unlock');
+          return;
+        }
         const alreadySet = Boolean(status.envConfigured || status.claimed || status.hasCustomPassword);
         setGateMode(alreadySet ? 'unlock' : 'claim');
       })
@@ -526,8 +537,25 @@ export function AdminPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ password: gatePassword }),
       });
-      const payload = await res.json();
+      const rawText = await res.text();
+      let payload: Record<string, any> = {};
+      let parsedJson = false;
+      try {
+        payload = rawText ? (JSON.parse(rawText) as Record<string, any>) : {};
+        parsedJson = true;
+      } catch {
+        parsedJson = false;
+      }
       if (!res.ok) {
+        if (!parsedJson) {
+          const msg =
+            res.status === 404
+              ? 'Admin API endpoint not deployed yet on this server. Please redeploy latest code.'
+              : `Server returned an unexpected response (HTTP ${res.status}). Please try again.`;
+          setGateError(msg);
+          showToast(msg, 'error');
+          return;
+        }
         if (payload.needsSetup) {
           setGateMode('claim');
           setGateError('No database password set yet. Create your password below.');
@@ -538,6 +566,12 @@ export function AdminPage() {
         }
         setGateError(payload.error ?? 'Incorrect database password.');
         showToast(payload.error ?? 'Access denied.', 'error');
+        return;
+      }
+      if (!parsedJson || !payload.adminToken) {
+        const msg = 'Admin API returned an invalid response. Please check Vercel deployment and environment variables.';
+        setGateError(msg);
+        showToast(msg, 'error');
         return;
       }
       setAdminToken(payload.adminToken);
@@ -551,7 +585,7 @@ export function AdminPage() {
         'success',
       );
     } catch {
-      setGateError('Unable to reach server. Please try again.');
+      setGateError('Network error: Unable to reach server. Please check your connection and try again.');
     } finally {
       setGateBusy(false);
     }
