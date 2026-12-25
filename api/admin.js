@@ -1,11 +1,24 @@
+import crypto from 'node:crypto';
 import {
   fetchSupabaseTable,
   getAdminPasswordCandidates,
   isValidAdminToken,
   issueAdminToken,
+  safeExternalImageUrl,
+  sanitizeIdSegment,
+  supabaseRest,
   timingSafeEqualsStr,
 } from './_admin.js';
 import { getSupabaseConfig, parseBody, sendJson, setCors } from './_shared.js';
+
+const DELIVERY_STEPS = [
+  'Order Placed',
+  'Confirmed',
+  'Packed',
+  'Shipped',
+  'Out for Delivery',
+  'Delivered',
+];
 
 function getSubRoute(req) {
   const fromQuery = String(req.query?.__route || '').trim();
@@ -17,13 +30,67 @@ function getSubRoute(req) {
   return pathname.replace(/^api\/admin\/?/i, '').replace(/^\/+|\/+$/g, '');
 }
 
+function requireAuth(req, res) {
+  if (!isValidAdminToken(req)) {
+    sendJson(res, 401, {
+      error: 'Database portal is locked. Enter your database password to continue.',
+    });
+    return false;
+  }
+  return true;
+}
+
+function mapProduct(p, idx = 0) {
+  return {
+    id: p.id ?? idx + 1,
+    slug: p.slug ?? '',
+    name: p.name ?? 'Product',
+    description: p.description ?? '',
+    price: Number(p.price ?? 0),
+    originalPrice: p.original_price != null ? Number(p.original_price) : null,
+    imageUrl: p.image_url ?? '',
+    stock: Number(p.stock ?? 0),
+    category: p.category ?? 'General',
+    specs: p.specs ?? '',
+    rating: Number(p.rating ?? 0),
+    reviewCount: Number(p.review_count ?? 0),
+    isFeatured: Boolean(p.is_featured),
+    createdAt: p.created_at ?? new Date().toISOString(),
+  };
+}
+
+function mapResell(r, idx = 0) {
+  return {
+    id: r.id ?? idx + 1,
+    userUid: r.user_uid ?? '',
+    sellerName: r.seller_name ?? 'Kartx Seller',
+    productId: r.product_id ?? null,
+    resellCode: r.resell_code ?? '',
+    productName: r.product_name ?? 'Listing',
+    category: r.category ?? 'General',
+    imageUrl: r.image_url ?? '',
+    description: r.description ?? '',
+    isCustom: Boolean(r.is_custom),
+    basePrice: Number(r.base_price ?? 0),
+    resellPrice: Number(r.resell_price ?? 0),
+    profitPerUnit: Number(r.profit_per_unit ?? 0),
+    note: r.note ?? '',
+    soldCount: Number(r.sold_count ?? 0),
+    totalEarned: Number(r.total_earned ?? 0),
+    isPublished: r.is_published !== false,
+    createdAt: r.created_at ?? new Date().toISOString(),
+  };
+}
+
 async function handleStatus(req, res) {
   const candidates = getAdminPasswordCandidates();
+  const sb = getSupabaseConfig();
   sendJson(res, 200, {
     envConfigured: candidates.length > 0,
     hasCustomPassword: false,
     claimed: false,
     unlocked: isValidAdminToken(req),
+    supabaseConnected: Boolean(sb),
   });
 }
 
@@ -47,7 +114,7 @@ async function handleUnlock(req, res) {
   if (candidates.length === 0) {
     sendJson(res, 409, {
       error:
-        'Add ADMIN_PASSWORD (or DATABASE_URL / SQL_PASSWORD) in Vercel Project Settings -> Environment Variables and redeploy.',
+        'Add ADMIN_PASSWORD (or POSTGRES_PASSWORD / DATABASE_URL) in Vercel Project Settings -> Environment Variables and redeploy.',
     });
     return;
   }
@@ -61,15 +128,25 @@ async function handleUnlock(req, res) {
   sendJson(res, 200, { adminToken: issueAdminToken() });
 }
 
-async function handleAnalytics(req, res) {
-  if (!isValidAdminToken(req)) {
-    sendJson(res, 401, { error: 'Database portal is locked. Enter the database password to continue.' });
+async function handlePasswordChange(req, res) {
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { error: 'Method not allowed.' });
     return;
   }
+  if (!requireAuth(req, res)) return;
+  sendJson(res, 400, {
+    error:
+      'On Vercel, the database portal password is managed via your Environment Variables (ADMIN_PASSWORD or Supabase POSTGRES_PASSWORD). Update it in Vercel Dashboard → Settings → Environment Variables and redeploy.',
+  });
+}
+
+async function handleAnalytics(req, res) {
+  if (!requireAuth(req, res)) return;
   const sb = getSupabaseConfig();
   if (!sb) {
     sendJson(res, 503, {
-      error: 'Supabase is not configured on Vercel. Add VITE_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Environment Variables.',
+      error:
+        'Supabase is not connected to this deployment. Verify Supabase integration or add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Vercel Environment Variables.',
     });
     return;
   }
@@ -92,6 +169,8 @@ async function handleAnalytics(req, res) {
     rawSessions,
     rawAlerts,
     rawQuestions,
+    rawResell,
+    rawBranches,
   ] = await Promise.all([
     fetchSupabaseTable('users', 'select=*&order=created_at.desc&limit=500'),
     fetchSupabaseTable('categories', 'select=*&limit=200'),
@@ -110,6 +189,8 @@ async function handleAnalytics(req, res) {
     fetchSupabaseTable('tracking_sessions', 'select=*&order=updated_at.desc&limit=200'),
     fetchSupabaseTable('admin_alerts', 'select=*&order=created_at.desc&limit=200'),
     fetchSupabaseTable('product_questions', 'select=*&order=created_at.desc&limit=200'),
+    fetchSupabaseTable('resell_listings', 'select=*&order=created_at.desc&limit=300'),
+    fetchSupabaseTable('store_branches', 'select=*&order=code.asc&limit=100'),
   ]);
 
   const users = rawUsers.map((u, idx) => ({
@@ -134,22 +215,7 @@ async function handleAnalytics(req, res) {
     description: c.description ?? '',
   }));
 
-  const products = rawProducts.map((p, idx) => ({
-    id: p.id ?? idx + 1,
-    slug: p.slug ?? '',
-    name: p.name ?? 'Product',
-    description: p.description ?? '',
-    price: Number(p.price ?? 0),
-    originalPrice: p.original_price != null ? Number(p.original_price) : null,
-    imageUrl: p.image_url ?? '',
-    stock: Number(p.stock ?? 0),
-    category: p.category ?? 'General',
-    specs: p.specs ?? '',
-    rating: Number(p.rating ?? 0),
-    reviewCount: Number(p.review_count ?? 0),
-    isFeatured: Boolean(p.is_featured),
-    createdAt: p.created_at ?? new Date().toISOString(),
-  }));
+  const products = rawProducts.map(mapProduct);
 
   const orders = rawOrders.map((o, idx) => ({
     id: o.id ?? idx + 1,
@@ -194,41 +260,77 @@ async function handleAnalytics(req, res) {
   const totalRevenue = paidOrders.reduce((s, o) => s + o.totalAmount, 0);
 
   const statusMap = new Map();
+  const dailyMap = new Map();
   for (const o of orders) {
     statusMap.set(o.deliveryStatus, (statusMap.get(o.deliveryStatus) ?? 0) + 1);
+    const dayKey = new Date(o.createdAt).toLocaleDateString('en-IN', {
+      day: '2-digit',
+      month: 'short',
+    });
+    const d = dailyMap.get(dayKey) ?? { date: dayKey, orders: 0, revenue: 0 };
+    d.orders += 1;
+    if (o.paymentStatus === 'paid') d.revenue += o.totalAmount;
+    dailyMap.set(dayKey, d);
   }
+
   const catMap = new Map();
-  for (const o of paidOrders) {
-    for (const item of o.items) {
-      const cat = item.category || 'General';
-      catMap.set(cat, (catMap.get(cat) ?? 0) + Number(item.price ?? 0) * Number(item.quantity ?? 1));
-    }
-  }
   const prodMap = new Map();
   for (const o of paidOrders) {
     for (const item of o.items) {
+      const qty = Number(item.quantity ?? 1);
+      const rev = Number(item.price ?? 0) * qty;
+      const cat = item.category || 'General';
+      catMap.set(cat, (catMap.get(cat) ?? 0) + rev);
       const name = item.name || 'Item';
       const cur = prodMap.get(name) ?? { name, revenue: 0, units: 0 };
-      cur.revenue += Number(item.price ?? 0) * Number(item.quantity ?? 1);
-      cur.units += Number(item.quantity ?? 1);
+      cur.revenue += rev;
+      cur.units += qty;
       prodMap.set(name, cur);
     }
   }
 
+  const resellListings = rawResell.map(mapResell);
+  const storeBranches = rawBranches.map((b, idx) => ({
+    id: b.id ?? idx + 1,
+    code: b.code ?? '',
+    name: b.name ?? '',
+    city: b.city ?? '',
+    state: b.state ?? '',
+    pincode: b.pincode ?? '',
+    address: b.address ?? '',
+    phone: b.phone ?? '',
+    email: b.email ?? '',
+    hours: b.hours ?? '',
+    type: b.type ?? 'Fulfillment Hub',
+    sameDayCutoff: b.same_day_cutoff ?? '',
+    lat: Number(b.lat ?? 0),
+    lng: Number(b.lng ?? 0),
+  }));
+
   sendJson(res, 200, {
+    generatedAt: new Date().toISOString(),
+    source: 'supabase',
     summary: {
       totalRevenue,
       totalOrders: orders.length,
       paidOrders: paidOrders.length,
       totalUsers: users.length,
       totalProducts: products.length,
-      lowStockCount: products.filter((p) => p.stock < 10).length,
+      lowStockCount: products.filter((p) => p.stock <= 10).length,
       unreadAlerts: rawAlerts.filter((a) => !a.read).length,
     },
-    topProducts: Array.from(prodMap.values()).sort((a, b) => b.revenue - a.revenue).slice(0, 6),
-    categoryBreakdown: Array.from(catMap.entries()).map(([category, revenue]) => ({ category, revenue })),
-    dailyOrders: [],
-    statusBreakdown: Array.from(statusMap.entries()).map(([status, count]) => ({ status, count })),
+    topProducts: Array.from(prodMap.values())
+      .sort((a, b) => b.revenue - a.revenue)
+      .slice(0, 6),
+    categoryBreakdown: Array.from(catMap.entries()).map(([category, revenue]) => ({
+      category,
+      revenue,
+    })),
+    dailyOrders: Array.from(dailyMap.values()).reverse().slice(-14),
+    statusBreakdown: Array.from(statusMap.entries()).map(([status, count]) => ({
+      status,
+      count,
+    })),
     orders,
     orderTracking: rawTracking.map((t, idx) => ({
       id: t.id ?? idx + 1,
@@ -346,6 +448,374 @@ async function handleAnalytics(req, res) {
       answer: q.answer ?? null,
       createdAt: q.created_at ?? new Date().toISOString(),
     })),
+    resellListings,
+    storeBranches,
+  });
+}
+
+async function handleCreateProduct(req, res) {
+  if (!requireAuth(req, res)) return;
+  const body = await parseBody(req);
+  const name = String(body?.name ?? '').trim();
+  const description = String(body?.description ?? '').trim();
+  const price = Math.round(Number(body?.price));
+  const originalPrice = Math.round(Number(body?.originalPrice ?? price)) || price;
+  const stock = Math.max(0, Math.round(Number(body?.stock ?? 0)));
+  const category = String(body?.category ?? 'Electronics').trim() || 'Electronics';
+  const specs = String(body?.specs ?? '').trim();
+  const imageUrl = safeExternalImageUrl(body?.imageUrl);
+
+  if (name.length < 2) {
+    sendJson(res, 400, { error: 'Product name must be at least 2 characters.' });
+    return;
+  }
+  if (!Number.isFinite(price) || price <= 0) {
+    sendJson(res, 400, { error: 'Enter a valid product price greater than 0.' });
+    return;
+  }
+  const slug = `${name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 60)}-${crypto.randomBytes(2).toString('hex')}`;
+
+  const result = await supabaseRest('products', {
+    method: 'POST',
+    headers: { Prefer: 'return=representation' },
+    body: JSON.stringify({
+      name: name.slice(0, 160),
+      slug,
+      description: description || `${name} available on Kartx.`,
+      price,
+      original_price: Math.max(price, originalPrice),
+      stock,
+      category: category.slice(0, 60),
+      specs: specs.slice(0, 500),
+      image_url: imageUrl,
+      is_featured: Boolean(body?.isFeatured),
+    }),
+  });
+  if (!result.ok) {
+    sendJson(res, result.status || 500, { error: result.error || 'Could not create product.' });
+    return;
+  }
+  const row = Array.isArray(result.data) ? result.data[0] : result.data;
+  sendJson(res, 201, { product: mapProduct(row || {}) });
+}
+
+async function handleUpdateProduct(req, res, rawId) {
+  if (!requireAuth(req, res)) return;
+  const id = sanitizeIdSegment(rawId);
+  if (!id) {
+    sendJson(res, 400, { error: 'Invalid product ID.' });
+    return;
+  }
+  const body = await parseBody(req);
+  const patch = {};
+  if (body?.name !== undefined) {
+    const name = String(body.name).trim();
+    if (name.length < 2) {
+      sendJson(res, 400, { error: 'Product name must be at least 2 characters.' });
+      return;
+    }
+    patch.name = name.slice(0, 160);
+  }
+  if (body?.price !== undefined) {
+    const price = Math.round(Number(body.price));
+    if (!Number.isFinite(price) || price <= 0) {
+      sendJson(res, 400, { error: 'Price must be greater than 0.' });
+      return;
+    }
+    patch.price = price;
+  }
+  if (body?.originalPrice !== undefined) {
+    const mrp = Math.round(Number(body.originalPrice));
+    if (Number.isFinite(mrp) && mrp > 0) patch.original_price = mrp;
+  }
+  if (body?.stock !== undefined) {
+    const stock = Math.max(0, Math.round(Number(body.stock)));
+    if (Number.isFinite(stock)) patch.stock = stock;
+  }
+  if (body?.category !== undefined) patch.category = String(body.category).trim().slice(0, 60);
+  if (body?.description !== undefined) patch.description = String(body.description).trim();
+  if (body?.specs !== undefined) patch.specs = String(body.specs).trim().slice(0, 500);
+  if (body?.imageUrl !== undefined) patch.image_url = safeExternalImageUrl(body.imageUrl);
+  if (body?.isFeatured !== undefined) patch.is_featured = Boolean(body.isFeatured);
+
+  if (Object.keys(patch).length === 0) {
+    sendJson(res, 400, { error: 'No fields provided to update.' });
+    return;
+  }
+
+  const result = await supabaseRest(`products?id=eq.${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { Prefer: 'return=representation' },
+    body: JSON.stringify(patch),
+  });
+  if (!result.ok) {
+    sendJson(res, result.status || 500, { error: result.error || 'Could not update product.' });
+    return;
+  }
+  const rows = Array.isArray(result.data) ? result.data : [];
+  if (rows.length === 0) {
+    sendJson(res, 404, { error: 'Product not found.' });
+    return;
+  }
+  sendJson(res, 200, { product: mapProduct(rows[0]) });
+}
+
+async function handleDeleteProduct(req, res, rawId) {
+  if (!requireAuth(req, res)) return;
+  const id = sanitizeIdSegment(rawId);
+  if (!id) {
+    sendJson(res, 400, { error: 'Invalid product ID.' });
+    return;
+  }
+  const result = await supabaseRest(`products?id=eq.${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: { Prefer: 'return=representation' },
+  });
+  if (!result.ok) {
+    sendJson(res, result.status || 500, { error: result.error || 'Could not delete product.' });
+    return;
+  }
+  sendJson(res, 200, { deleted: true, id });
+}
+
+async function handleOrderStatus(req, res, rawId) {
+  if (!requireAuth(req, res)) return;
+  const id = sanitizeIdSegment(rawId);
+  if (!id) {
+    sendJson(res, 400, { error: 'Invalid order ID.' });
+    return;
+  }
+  const body = await parseBody(req);
+  const status = String(body?.status ?? '').trim();
+  if (!DELIVERY_STEPS.includes(status)) {
+    sendJson(res, 400, { error: 'Invalid delivery status.' });
+    return;
+  }
+  const lat = Number.isFinite(Number(body?.lat)) ? Math.max(-90, Math.min(90, Number(body.lat))) : 23.0255;
+  const lng = Number.isFinite(Number(body?.lng)) ? Math.max(-180, Math.min(180, Number(body.lng))) : 72.5701;
+  const note = String(body?.note ?? `Status updated to ${status} by Kartx operations.`).trim().slice(0, 240);
+
+  const orderUpdate = await supabaseRest(`orders?id=eq.${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { Prefer: 'return=representation' },
+    body: JSON.stringify({ delivery_status: status }),
+  });
+  if (!orderUpdate.ok) {
+    sendJson(res, orderUpdate.status || 500, {
+      error: orderUpdate.error || 'Could not update order status.',
+    });
+    return;
+  }
+  if (!Array.isArray(orderUpdate.data) || orderUpdate.data.length === 0) {
+    sendJson(res, 404, { error: 'Order not found.' });
+    return;
+  }
+
+  const trackRes = await supabaseRest('order_tracking', {
+    method: 'POST',
+    headers: { Prefer: 'return=representation' },
+    body: JSON.stringify({
+      order_id: id,
+      status,
+      location_lat: lat,
+      location_lng: lng,
+      note,
+    }),
+  });
+
+  const eventRow = Array.isArray(trackRes.data) ? trackRes.data[0] : null;
+  sendJson(res, 200, {
+    event: eventRow
+      ? {
+          id: eventRow.id,
+          orderId: eventRow.order_id,
+          status: eventRow.status,
+          locationLat: Number(eventRow.location_lat ?? lat),
+          locationLng: Number(eventRow.location_lng ?? lng),
+          note: eventRow.note ?? note,
+          timestamp: eventRow.timestamp ?? new Date().toISOString(),
+        }
+      : { orderId: id, status, locationLat: lat, locationLng: lng, note, timestamp: new Date().toISOString() },
+  });
+}
+
+async function handleAnswerQuestion(req, res, rawId) {
+  if (!requireAuth(req, res)) return;
+  const id = sanitizeIdSegment(rawId);
+  if (!id) {
+    sendJson(res, 400, { error: 'Invalid question ID.' });
+    return;
+  }
+  const body = await parseBody(req);
+  const answer = String(body?.answer ?? '').trim().slice(0, 600);
+  if (answer.length < 2) {
+    sendJson(res, 400, { error: 'Answer cannot be empty.' });
+    return;
+  }
+  const result = await supabaseRest(`product_questions?id=eq.${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { Prefer: 'return=representation' },
+    body: JSON.stringify({ answer }),
+  });
+  if (!result.ok) {
+    sendJson(res, result.status || 500, { error: result.error || 'Could not save answer.' });
+    return;
+  }
+  const row = Array.isArray(result.data) ? result.data[0] : null;
+  if (!row) {
+    sendJson(res, 404, { error: 'Question not found.' });
+    return;
+  }
+  sendJson(res, 200, {
+    question: {
+      id: row.id,
+      productId: row.product_id,
+      userUid: row.user_uid,
+      userName: row.user_name,
+      question: row.question,
+      answer: row.answer,
+      createdAt: row.created_at,
+    },
+  });
+}
+
+async function handleDeleteReview(req, res, rawId) {
+  if (!requireAuth(req, res)) return;
+  const id = sanitizeIdSegment(rawId);
+  if (!id) {
+    sendJson(res, 400, { error: 'Invalid review ID.' });
+    return;
+  }
+  const result = await supabaseRest(`reviews?id=eq.${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: { Prefer: 'return=representation' },
+  });
+  if (!result.ok) {
+    sendJson(res, result.status || 500, { error: result.error || 'Could not delete review.' });
+    return;
+  }
+  sendJson(res, 200, { deleted: true, id });
+}
+
+async function handleMarkAlertRead(req, res, rawId) {
+  if (!requireAuth(req, res)) return;
+  const id = sanitizeIdSegment(rawId);
+  if (!id) {
+    sendJson(res, 400, { error: 'Invalid alert ID.' });
+    return;
+  }
+  const result = await supabaseRest(`admin_alerts?id=eq.${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { Prefer: 'return=representation' },
+    body: JSON.stringify({ read: true }),
+  });
+  if (!result.ok) {
+    sendJson(res, result.status || 500, { error: result.error || 'Could not mark alert read.' });
+    return;
+  }
+  const row = Array.isArray(result.data) ? result.data[0] : null;
+  sendJson(res, 200, { alert: row });
+}
+
+async function handleMarkAllAlertsRead(req, res) {
+  if (!requireAuth(req, res)) return;
+  const result = await supabaseRest('admin_alerts?read=eq.false', {
+    method: 'PATCH',
+    headers: { Prefer: 'return=minimal' },
+    body: JSON.stringify({ read: true }),
+  });
+  if (!result.ok) {
+    sendJson(res, result.status || 500, { error: result.error || 'Could not mark alerts read.' });
+    return;
+  }
+  sendJson(res, 200, { ok: true });
+}
+
+async function handleResellPublish(req, res, rawId) {
+  if (!requireAuth(req, res)) return;
+  const id = sanitizeIdSegment(rawId);
+  if (!id) {
+    sendJson(res, 400, { error: 'Invalid listing ID.' });
+    return;
+  }
+  const body = await parseBody(req);
+  const isPublished = Boolean(body?.isPublished);
+  const result = await supabaseRest(`resell_listings?id=eq.${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { Prefer: 'return=representation' },
+    body: JSON.stringify({ is_published: isPublished }),
+  });
+  if (!result.ok) {
+    sendJson(res, result.status || 500, { error: result.error || 'Could not update listing status.' });
+    return;
+  }
+  const row = Array.isArray(result.data) ? result.data[0] : null;
+  if (!row) {
+    sendJson(res, 404, { error: 'Resell listing not found.' });
+    return;
+  }
+  sendJson(res, 200, { listing: mapResell(row) });
+}
+
+async function handleDeleteResell(req, res, rawId) {
+  if (!requireAuth(req, res)) return;
+  const id = sanitizeIdSegment(rawId);
+  if (!id) {
+    sendJson(res, 400, { error: 'Invalid listing ID.' });
+    return;
+  }
+  const result = await supabaseRest(`resell_listings?id=eq.${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    headers: { Prefer: 'return=representation' },
+  });
+  if (!result.ok) {
+    sendJson(res, result.status || 500, { error: result.error || 'Could not delete resell listing.' });
+    return;
+  }
+  sendJson(res, 200, { deleted: true, id });
+}
+
+async function handleSitePageUpsert(req, res, rawSlug) {
+  if (!requireAuth(req, res)) return;
+  const slug = String(rawSlug ?? '').trim().toLowerCase();
+  if (!/^[a-z0-9-]+$/.test(slug)) {
+    sendJson(res, 400, { error: 'Invalid page slug.' });
+    return;
+  }
+  const body = await parseBody(req);
+  const title = String(body?.title ?? '').trim();
+  const contentHtml = String(body?.contentHtml ?? '').trim();
+  if (title.length < 2 || contentHtml.length < 10) {
+    sendJson(res, 400, { error: 'Title and HTML content are required.' });
+    return;
+  }
+  const result = await supabaseRest('site_pages?on_conflict=slug', {
+    method: 'POST',
+    headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
+    body: JSON.stringify({
+      slug,
+      title: title.slice(0, 160),
+      content_html: contentHtml.slice(0, 80000),
+      updated_at: new Date().toISOString(),
+    }),
+  });
+  if (!result.ok) {
+    sendJson(res, result.status || 500, { error: result.error || 'Could not save policy page.' });
+    return;
+  }
+  const row = Array.isArray(result.data) ? result.data[0] : {};
+  sendJson(res, 200, {
+    page: {
+      id: row?.id ?? 0,
+      slug: row?.slug ?? slug,
+      title: row?.title ?? title,
+      contentHtml: row?.content_html ?? contentHtml,
+      updatedAt: row?.updated_at ?? new Date().toISOString(),
+    },
   });
 }
 
@@ -358,10 +828,53 @@ export default async function handler(req, res) {
   }
 
   const route = getSubRoute(req);
+  const method = String(req.method || 'GET').toUpperCase();
+
   if (route === 'status') return handleStatus(req, res);
   if (route === 'unlock' || route === 'claim') return handleUnlock(req, res);
   if (route === 'lock') return handleLock(req, res);
-  if (route === 'analytics') return handleAnalytics(req, res);
+  if (route === 'password') return handlePasswordChange(req, res);
+  if (route === 'analytics' && method === 'GET') return handleAnalytics(req, res);
 
-  sendJson(res, 404, { error: `Unknown admin route: ${route || '/'}` });
+  if (route === 'products' && method === 'POST') return handleCreateProduct(req, res);
+  const prodMatch = route.match(/^products\/([^/]+)$/);
+  if (prodMatch) {
+    if (method === 'PATCH' || method === 'PUT') return handleUpdateProduct(req, res, prodMatch[1]);
+    if (method === 'DELETE') return handleDeleteProduct(req, res, prodMatch[1]);
+  }
+
+  const orderStatusMatch = route.match(/^orders\/([^/]+)\/status$/);
+  if (orderStatusMatch && (method === 'PATCH' || method === 'POST' || method === 'PUT')) {
+    return handleOrderStatus(req, res, orderStatusMatch[1]);
+  }
+
+  const qMatch = route.match(/^questions\/([^/]+)\/answer$/);
+  if (qMatch && (method === 'PATCH' || method === 'POST' || method === 'PUT')) {
+    return handleAnswerQuestion(req, res, qMatch[1]);
+  }
+
+  const revMatch = route.match(/^reviews\/([^/]+)$/);
+  if (revMatch && method === 'DELETE') return handleDeleteReview(req, res, revMatch[1]);
+
+  if (route === 'alerts/read-all' && method === 'POST') return handleMarkAllAlertsRead(req, res);
+  const alertMatch = route.match(/^alerts\/([^/]+)\/read$/);
+  if (alertMatch && (method === 'PATCH' || method === 'POST')) {
+    return handleMarkAlertRead(req, res, alertMatch[1]);
+  }
+
+  const resellPubMatch = route.match(/^resell\/([^/]+)\/publish$/);
+  if (resellPubMatch && (method === 'PATCH' || method === 'PUT')) {
+    return handleResellPublish(req, res, resellPubMatch[1]);
+  }
+  const resellDelMatch = route.match(/^resell\/([^/]+)$/);
+  if (resellDelMatch && method === 'DELETE') {
+    return handleDeleteResell(req, res, resellDelMatch[1]);
+  }
+
+  const sitePageMatch = route.match(/^site-pages\/([^/]+)$/);
+  if (sitePageMatch && (method === 'PUT' || method === 'PATCH' || method === 'POST')) {
+    return handleSitePageUpsert(req, res, sitePageMatch[1]);
+  }
+
+  sendJson(res, 404, { error: `Unknown admin route: ${method} ${route || '/'}` });
 }

@@ -11,6 +11,8 @@ import {
   addReview,
   adminCreateProduct,
   adminDeleteProduct,
+  adminDeleteResellListing,
+  adminSetResellPublished,
   adminUpdateProduct,
   answerProductQuestion,
   appendTrackingEvent,
@@ -2262,6 +2264,48 @@ app.post('/api/admin/alerts/read-all', requireAdminAccess, async (_req: AuthRequ
     res.json({ ok: true });
   } catch (error) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to mark alerts read.' });
+  }
+});
+
+app.patch('/api/admin/resell/:id/publish', requireAdminAccess, async (req: AuthRequest, res: Response) => {
+  const id = parsePositiveId(req.params['id']);
+  if (!id) {
+    res.status(400).json({ error: 'Invalid resell listing ID.' });
+    return;
+  }
+  const schema = z.object({ isPublished: z.boolean() });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'isPublished boolean is required.' });
+    return;
+  }
+  try {
+    const updated = await adminSetResellPublished(id, parsed.data.isPublished);
+    if (!updated) {
+      res.status(404).json({ error: 'Resell listing not found.' });
+      return;
+    }
+    res.json({ listing: updated });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to update resell listing.' });
+  }
+});
+
+app.delete('/api/admin/resell/:id', requireAdminAccess, async (req: AuthRequest, res: Response) => {
+  const id = parsePositiveId(req.params['id']);
+  if (!id) {
+    res.status(400).json({ error: 'Invalid resell listing ID.' });
+    return;
+  }
+  try {
+    const deleted = await adminDeleteResellListing(id);
+    if (!deleted) {
+      res.status(404).json({ error: 'Resell listing not found.' });
+      return;
+    }
+    res.json({ deleted: true, id });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to delete resell listing.' });
   }
 });
 

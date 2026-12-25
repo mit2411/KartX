@@ -29,6 +29,7 @@ import {
   type ShippingAddress,
 } from './schema.ts';
 import { DEFAULT_SITE_PAGES } from '../lib/sitePages.ts';
+import { STORE_BRANCHES } from '../lib/branches.ts';
 import {
   SAMPLE_CATEGORIES,
   SAMPLE_COUPONS,
@@ -1996,6 +1997,25 @@ export async function getAdminAnalytics() {
         createdAt: u.createdAt,
       })),
       questions: allQuestions,
+      resellListings: await memoryStore.listAllResellListings(),
+      storeBranches: STORE_BRANCHES.map((b) => ({
+        id: b.id,
+        code: b.code,
+        name: b.name,
+        city: b.city,
+        state: b.state,
+        pincode: b.pincode,
+        address: b.address,
+        phone: b.phone,
+        email: b.email,
+        hours: b.hours,
+        type: b.type,
+        sameDayCutoff: b.sameDayCutoff,
+        lat: b.lat,
+        lng: b.lng,
+      })),
+      generatedAt: new Date().toISOString(),
+      source: 'postgres',
     };
   } catch (error) {
     console.error('Failed to compute admin analytics:', error);
@@ -2243,3 +2263,12 @@ export async function recordResellPurchaseById(id: number, quantity = 1) {
 export async function deleteResellListing(userUid: string, id: number) {
   return memoryStore.deleteResellListing(userUid, id);
 }
+
+export async function adminSetResellPublished(id: number, isPublished: boolean) {
+  return memoryStore.adminSetResellPublished(id, isPublished);
+}
+
+export async function adminDeleteResellListing(id: number) {
+  return memoryStore.adminDeleteResellListing(id);
+}
+

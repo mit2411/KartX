@@ -8,6 +8,7 @@ import {
 } from './seed-data.ts';
 import { generateExtraCatalogProducts, TARGET_CATALOG_SIZE } from './catalog-generator.ts';
 import { DEFAULT_SITE_PAGES } from '../lib/sitePages.ts';
+import { STORE_BRANCHES } from '../lib/branches.ts';
 import {
   emitAdminAlert,
   emitReviewEvent,
@@ -812,6 +813,25 @@ export const memoryStore = {
     state.resellListings = state.resellListings.filter(
       (r) => !(r.id === id && r.userUid === userUid),
     );
+    return state.resellListings.length < before;
+  },
+
+  async listAllResellListings() {
+    return [...state.resellListings]
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      .map((r) => ({ ...r }));
+  },
+
+  async adminSetResellPublished(id: number, isPublished: boolean) {
+    const existing = state.resellListings.find((r) => r.id === id);
+    if (!existing) return null;
+    existing.isPublished = Boolean(isPublished);
+    return { ...existing };
+  },
+
+  async adminDeleteResellListing(id: number) {
+    const before = state.resellListings.length;
+    state.resellListings = state.resellListings.filter((r) => r.id !== id);
     return state.resellListings.length < before;
   },
 
@@ -1826,6 +1846,27 @@ export const memoryStore = {
       questions: [...state.productQuestions]
         .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
         .slice(0, 50),
+      resellListings: [...state.resellListings]
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        .map((r) => ({ ...r })),
+      storeBranches: STORE_BRANCHES.map((b) => ({
+        id: b.id,
+        code: b.code,
+        name: b.name,
+        city: b.city,
+        state: b.state,
+        pincode: b.pincode,
+        address: b.address,
+        phone: b.phone,
+        email: b.email,
+        hours: b.hours,
+        type: b.type,
+        sameDayCutoff: b.sameDayCutoff,
+        lat: b.lat,
+        lng: b.lng,
+      })),
+      generatedAt: new Date().toISOString(),
+      source: 'memory',
     };
   },
 
