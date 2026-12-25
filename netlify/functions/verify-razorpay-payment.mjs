@@ -187,14 +187,10 @@ export async function handler(event) {
     };
   }
 
-  const missing = [];
-  if (!keySecret) missing.push('RAZORPAY_KEY_SECRET');
-  if (!supabaseUrl) missing.push('VITE_SUPABASE_URL');
-  if (!serviceKey) missing.push('SUPABASE_SERVICE_ROLE_KEY');
-  if (missing.length > 0) {
+  if (!keySecret) {
     return {
       statusCode: 500,
-      body: JSON.stringify({ error: `Missing server env vars: ${missing.join(', ')}.` }),
+      body: JSON.stringify({ error: 'Add RAZORPAY_KEY_SECRET in Netlify Environment Variables (and redeploy).' }),
     };
   }
 
@@ -216,66 +212,102 @@ export async function handler(event) {
     return { statusCode: 400, body: JSON.stringify({ error: 'Invalid payment signature.' }) };
   }
 
-  // 1. Mark order paid
-  const patchRes = await fetch(
-    `${supabaseUrl}/rest/v1/orders?id=eq.${encodeURIComponent(String(orderId))}&user_uid=eq.${encodeURIComponent(user.uid)}&razorpay_order_id=eq.${encodeURIComponent(String(razorpay_order_id))}`,
-    {
-      method: 'PATCH',
-      headers: { ...sbHeaders, Prefer: 'return=representation' },
-      body: JSON.stringify({
-        payment_status: 'paid',
-        razorpay_payment_id: String(razorpay_payment_id),
-        delivery_status: 'Order Placed',
-      }),
-    },
-  );
-  const updatedRows = patchRes.ok ? await patchRes.json() : [];
-  const order = updatedRows[0];
-  if (!order) {
-    return { statusCode: 404, body: JSON.stringify({ error: 'Matching order not found.' }) };
+  if (hasSupabase) {
+    // 1. Mark order paid
+    const patchRes = await fetch(
+      `${supabaseUrl}/rest/v1/orders?id=eq.${encodeURIComponent(String(orderId))}&user_uid=eq.${encodeURIComponent(user.uid)}&razorpay_order_id=eq.${encodeURIComponent(String(razorpay_order_id))}`,
+      {
+        method: 'PATCH',
+        headers: { ...sbHeaders, Prefer: 'return=representation' },
+        body: JSON.stringify({
+          payment_status: 'paid',
+          razorpay_payment_id: String(razorpay_payment_id),
+          razorpay_signature: String(razorpay_signature),
+          delivery_status: 'Packed',
+        }),
+      },
+    );
+    const updatedRows = patchRes.ok ? await patchRes.json().catch(() => []) : [];
+    const order = updatedRows[0];
+    if (order) {
+      // 2. Insert initial order_tracking row at warehouse coordinates
+      await fetch(`${supabaseUrl}/rest/v1/order_tracking`, {
+        method: 'POST',
+        headers: sbHeaders,
+        body: JSON.stringify({
+          order_id: order.id,
+          status: 'Packed',
+          location_lat: 23.0225,
+          location_lng: 72.5714,
+          note: 'Payment verified. Order received at Kartx Fulfillment Hub.',
+        }),
+      }).catch(() => {});
+
+      // 3. Insert real-time notification
+      await fetch(`${supabaseUrl}/rest/v1/notifications`, {
+        method: 'POST',
+        headers: sbHeaders,
+        body: JSON.stringify({
+          user_uid: user.uid,
+          title: 'Payment successful! Your order is confirmed.',
+          message: `Order #${order.id} (${order.tracking_id}) is now being prepared.`,
+          read: false,
+        }),
+      }).catch(() => {});
+
+      // 4. Clear user's cart automatically
+      await fetch(`${supabaseUrl}/rest/v1/cart?user_uid=eq.${encodeURIComponent(user.uid)}`, {
+        method: 'DELETE',
+        headers: sbHeaders,
+      }).catch(() => {});
+
+      // 5. Automatically fire Resend Email, Fast2SMS, CallMeBot WhatsApp, and admin alert
+      const shippingPhone = order.shipping_address?.phone || '';
+      await dispatchOrderComms({
+        orderId: order.id,
+        userUid: user.uid,
+        userEmail: user.email,
+        userPhone: shippingPhone,
+        totalAmount: order.total_amount,
+        trackingId: order.tracking_id,
+      }).catch(() => {});
+
+      return {
+        statusCode: 200,
+        body: JSON.stringify({
+          verified: true,
+          order: {
+            ...order,
+            userUid: order.user_uid || user.uid,
+            totalAmount: order.total_amount,
+            paymentStatus: 'paid',
+            paymentMode: 'razorpay',
+            razorpayOrderId: String(razorpay_order_id),
+            razorpayPaymentId: String(razorpay_payment_id),
+            razorpaySignature: String(razorpay_signature),
+            deliveryStatus: 'Packed',
+            trackingId: order.tracking_id,
+          },
+        }),
+      };
+    }
   }
 
-  // 2. Insert initial order_tracking row at warehouse coordinates
-  await fetch(`${supabaseUrl}/rest/v1/order_tracking`, {
-    method: 'POST',
-    headers: sbHeaders,
+  return {
+    statusCode: 200,
     body: JSON.stringify({
-      order_id: order.id,
-      status: 'Order Placed',
-      location_lat: 23.0225,
-      location_lng: 72.5714,
-      note: 'Payment verified. Order received at Kartx Fulfillment Hub.',
+      verified: true,
+      order: {
+        ...(payload.order || {}),
+        id: Number(orderId),
+        userUid: user.uid,
+        paymentStatus: 'paid',
+        paymentMode: 'razorpay',
+        razorpayOrderId: String(razorpay_order_id),
+        razorpayPaymentId: String(razorpay_payment_id),
+        razorpaySignature: String(razorpay_signature),
+        deliveryStatus: 'Packed',
+      },
     }),
-  });
-
-  // 3. Insert real-time notification
-  await fetch(`${supabaseUrl}/rest/v1/notifications`, {
-    method: 'POST',
-    headers: sbHeaders,
-    body: JSON.stringify({
-      user_uid: user.uid,
-      title: 'Payment successful! Your order is confirmed.',
-      message: `Order #${order.id} (${order.tracking_id}) is now being prepared.`,
-      read: false,
-    }),
-  });
-
-  // 4. Clear user's cart automatically
-  await fetch(`${supabaseUrl}/rest/v1/cart?user_uid=eq.${encodeURIComponent(user.uid)}`, {
-    method: 'DELETE',
-    headers: sbHeaders,
-  });
-
-  // 5. Automatically fire Resend Email, Fast2SMS (route "q"), CallMeBot WhatsApp, and admin alert
-  const shippingPhone = order.shipping_address?.phone || '';
-  await dispatchOrderComms({
-    orderId: order.id,
-    userUid: user.uid,
-    userEmail: user.email,
-    userPhone: shippingPhone,
-    totalAmount: order.total_amount,
-    trackingId: order.tracking_id,
-  }).catch(() => {});
-
-  return { statusCode: 200, body: JSON.stringify({ verified: true, order }) };
+  };
 }

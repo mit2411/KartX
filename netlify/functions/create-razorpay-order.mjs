@@ -219,44 +219,65 @@ export async function handler(event) {
     };
   }
 
-  // Razorpay mode — report exact missing env var names if incomplete
+  // Razorpay mode — only Razorpay keys are required (Supabase persistence is optional)
   const missing = [];
   if (!keyId) missing.push('RAZORPAY_KEY_ID');
   if (!keySecret) missing.push('RAZORPAY_KEY_SECRET');
-  if (!supabaseUrl) missing.push('VITE_SUPABASE_URL');
-  if (!serviceKey) missing.push('SUPABASE_SERVICE_ROLE_KEY');
   if (missing.length > 0) {
     return {
       statusCode: 500,
       body: JSON.stringify({
-        error: `Missing server env vars: ${missing.join(', ')}. Use UPI QR Scanner (${STORE_UPI_ID}) for instant checkout.`,
+        error: `Add ${missing.join(' and ')} in Netlify Environment Variables (and redeploy), or use UPI QR Scanner (${STORE_UPI_ID}) for instant checkout.`,
         missingEnv: missing,
         fallbackSuggested: 'upi',
       }),
     };
   }
 
-  // Compute authoritative total from user's cart rows inside Supabase
-  const cartRes = await fetch(
-    `${supabaseUrl}/rest/v1/cart?user_uid=eq.${encodeURIComponent(user.uid)}&select=quantity,products(id,name,price,category,image_url)`,
-    { headers: sbHeaders },
-  );
-  const cartRows = cartRes.ok ? await cartRes.json() : [];
-  if (!Array.isArray(cartRows) || cartRows.length === 0) {
+  let items = [];
+  if (hasSupabase) {
+    const cartRes = await fetch(
+      `${supabaseUrl}/rest/v1/cart?user_uid=eq.${encodeURIComponent(user.uid)}&select=quantity,products(id,name,price,category,image_url)`,
+      { headers: sbHeaders },
+    );
+    const cartRows = cartRes.ok ? await cartRes.json().catch(() => []) : [];
+    if (Array.isArray(cartRows) && cartRows.length > 0) {
+      items = cartRows.map((row) => ({
+        productId: row.products.id,
+        name: row.products.name,
+        price: Number(row.products.price),
+        quantity: Number(row.quantity),
+        category: row.products.category,
+        imageUrl: row.products.image_url,
+      }));
+    }
+  }
+
+  if (items.length === 0 && Array.isArray(body.items) && body.items.length > 0) {
+    items = body.items
+      .map((row) => ({
+        productId: Number(row.productId) || 0,
+        name: String(row.name || 'Item').slice(0, 120),
+        price: Math.max(1, Number(row.price) || 0),
+        quantity: Math.max(1, Math.min(50, Number(row.quantity) || 1)),
+        category: String(row.category || 'General').slice(0, 60),
+        imageUrl: String(row.imageUrl || ''),
+      }))
+      .filter((i) => i.price > 0);
+  }
+
+  if (items.length === 0) {
     return { statusCode: 400, body: JSON.stringify({ error: 'Your cart is empty.' }) };
   }
 
-  const items = cartRows.map((row) => ({
-    productId: row.products.id,
-    name: row.products.name,
-    price: Number(row.products.price),
-    quantity: Number(row.quantity),
-    category: row.products.category,
-    imageUrl: row.products.image_url,
-  }));
   const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
   const giftWrapFee = body.giftWrap ? 99 : 0;
-  const amountInr = Math.max(1, subtotal + giftWrapFee);
+  const discountAmount = Math.max(0, Math.min(subtotal, Number(body.discountAmount) || 0));
+  const loyaltyPointsUsed = Math.max(
+    0,
+    Math.min(Math.floor(subtotal * 0.25), Number(body.loyaltyPointsToRedeem) || 0),
+  );
+  const amountInr = Math.max(1, subtotal - discountAmount - loyaltyPointsUsed + giftWrapFee);
   const amountPaise = Math.round(amountInr * 100);
 
   const basicAuth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
@@ -270,6 +291,7 @@ export async function handler(event) {
       amount: amountPaise,
       currency: 'INR',
       receipt: `kartly_${Date.now()}`,
+      notes: { user_uid: user.uid },
     }),
   });
   if (!rzpRes.ok) {
@@ -285,21 +307,63 @@ export async function handler(event) {
   }
   const rzpOrder = await rzpRes.json();
 
-  // Save pending order record
-  const insertRes = await fetch(`${supabaseUrl}/rest/v1/orders`, {
-    method: 'POST',
-    headers: { ...sbHeaders, Prefer: 'return=representation' },
-    body: JSON.stringify({
-      user_uid: user.uid,
-      items,
-      total_amount: amountInr,
-      payment_status: 'pending',
-      delivery_status: 'Order Placed',
-      razorpay_order_id: rzpOrder.id,
-      tracking_id: `KRT-${Math.random().toString(36).slice(2, 10).toUpperCase()}`,
-    }),
-  });
-  const [savedOrder] = await insertRes.json();
+  const trackingId = `KRT-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+  let savedOrder = {
+    id: Date.now() % 1000000,
+    userUid: user.uid,
+    items,
+    subtotalAmount: subtotal,
+    discountAmount,
+    giftWrapFee,
+    loyaltyPointsUsed,
+    loyaltyPointsEarned: Math.max(10, Math.floor(amountInr / 100) * 2),
+    couponCode: body.couponCode || null,
+    giftWrap: Boolean(body.giftWrap),
+    giftMessage: body.giftMessage || null,
+    deliverySlot: body.deliverySlot || null,
+    totalAmount: amountInr,
+    shippingAddress: body.shippingAddress || {},
+    paymentStatus: 'pending',
+    razorpayOrderId: rzpOrder.id,
+    razorpayPaymentId: null,
+    razorpaySignature: null,
+    deliveryStatus: 'Order Placed',
+    trackingId,
+    warehouseLat: 23.0225,
+    warehouseLng: 72.5714,
+    deliveryLat: body.shippingAddress?.lat ?? 23.0396,
+    deliveryLng: body.shippingAddress?.lng ?? 72.566,
+    paymentMode: 'razorpay',
+    createdAt: new Date().toISOString(),
+  };
+
+  if (hasSupabase) {
+    const insertRes = await fetch(`${supabaseUrl}/rest/v1/orders`, {
+      method: 'POST',
+      headers: { ...sbHeaders, Prefer: 'return=representation' },
+      body: JSON.stringify({
+        user_uid: user.uid,
+        items,
+        total_amount: amountInr,
+        payment_status: 'pending',
+        delivery_status: 'Order Placed',
+        razorpay_order_id: rzpOrder.id,
+        tracking_id: trackingId,
+        shipping_address: body.shippingAddress || {},
+        payment_mode: 'razorpay',
+      }),
+    });
+    if (insertRes.ok) {
+      const rows = await insertRes.json().catch(() => []);
+      if (rows[0]?.id) {
+        savedOrder = {
+          ...savedOrder,
+          id: rows[0].id,
+          trackingId: rows[0].tracking_id || trackingId,
+        };
+      }
+    }
+  }
 
   return {
     statusCode: 200,

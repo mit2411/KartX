@@ -244,10 +244,19 @@ export function CheckoutPage({ onConfirmed }: { onConfirmed: (order: Order) => v
         body: JSON.stringify({
           shippingAddress: shippingPayload,
           couponCode: appliedCoupon?.code ?? null,
+          discountAmount: discount,
           giftWrap,
           giftMessage: giftWrap ? giftMessage : null,
           deliverySlot,
           loyaltyPointsToRedeem: pointsUsed,
+          items: cartItems.map((i) => ({
+            productId: i.productId,
+            name: i.name,
+            price: i.price,
+            quantity: i.quantity,
+            category: i.category,
+            imageUrl: i.imageUrl,
+          })),
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -303,6 +312,7 @@ export function CheckoutPage({ onConfirmed }: { onConfirmed: (order: Order) => v
                 razorpayOrderId: response.razorpay_order_id,
                 razorpayPaymentId: response.razorpay_payment_id,
                 razorpaySignature: response.razorpay_signature,
+                order: data.order,
               }),
             });
             const vData = await vRes.json().catch(() => ({}));
@@ -311,7 +321,8 @@ export function CheckoutPage({ onConfirmed }: { onConfirmed: (order: Order) => v
               return;
             }
             setAppliedCoupon(null);
-            await Promise.all([refreshCart(true), refreshProducts(), refreshProfile()]);
+            clearCart();
+            await Promise.allSettled([refreshCart(true), refreshProducts(), refreshProfile()]);
             onConfirmed(vData.order);
           } catch (verifyErr) {
             setError(
