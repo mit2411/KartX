@@ -5,10 +5,13 @@ import L from 'leaflet';
 export async function geocodeAddressNominatim(
   query: string,
 ): Promise<{ lat: number; lng: number } | null> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 2500);
   try {
     const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`;
     const res = await fetch(url, {
       headers: { Accept: 'application/json' },
+      signal: ctrl.signal,
     });
     if (!res.ok) return null;
     const data = await res.json();
@@ -18,6 +21,8 @@ export async function geocodeAddressNominatim(
     return null;
   } catch {
     return null;
+  } finally {
+    clearTimeout(timer);
   }
 }
 

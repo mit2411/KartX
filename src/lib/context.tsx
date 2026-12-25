@@ -40,7 +40,7 @@ interface AppContextValue {
   cartTotal: number;
   cartCount: number;
   cartLoading: boolean;
-  refreshCart: () => Promise<void>;
+  refreshCart: (force?: boolean) => Promise<void>;
   addToCart: (product: Product, qty?: number) => Promise<boolean>;
   updateCartQty: (productId: number, qty: number) => Promise<void>;
   removeCartItem: (productId: number) => Promise<void>;
@@ -407,17 +407,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     writeLocalCart(items);
   }, []);
 
-  const refreshCart = useCallback(async () => {
+  const refreshCart = useCallback(async (force = false) => {
     if (!auth.currentUser) {
       return;
     }
     const reqVersion = cartVersionRef.current;
     try {
       const res = await authFetch('/api/cart');
-      if (res.ok && reqVersion === cartVersionRef.current) {
+      if (res.ok && (force || reqVersion === cartVersionRef.current)) {
         const data = await res.json();
         const serverItems: CartItem[] = data.items ?? [];
-        if (serverItems.length > 0 || cartItemsRef.current.length === 0) {
+        if (force || serverItems.length > 0 || cartItemsRef.current.length === 0) {
           applyCartState(serverItems, data.totalAmount, data.totalCount);
         }
       }

@@ -1,8 +1,21 @@
 // Netlify Function: Create Razorpay Order (INR -> paise)
 // Verifies Firebase ID token before computing server-side cart total and creating order.
+import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
+
+function cleanEnvValue(raw) {
+  const trimmed = String(raw || '').trim().replace(/^['"]|['"]$/g, '').trim();
+  const lower = trimmed.toLowerCase();
+  if (!trimmed || lower === 'none' || lower === 'n/a' || lower === 'unset' || lower === 'no key selected') {
+    return '';
+  }
+  return trimmed;
+}
 
 async function verifyFirebaseIdToken(idToken) {
-  const apiKey = (process.env.FIREBASE_API_KEY || process.env.VITE_FIREBASE_API_KEY || '').trim();
+  const apiKey =
+    cleanEnvValue(process.env.FIREBASE_API_KEY) ||
+    cleanEnvValue(process.env.VITE_FIREBASE_API_KEY) ||
+    cleanEnvValue(firebaseConfig?.apiKey);
   if (!apiKey) {
     return { error: 'SERVER_MISSING_FIREBASE_API_KEY' };
   }
@@ -40,10 +53,10 @@ export async function handler(event) {
     return { statusCode: 401, body: JSON.stringify({ error: 'Valid Firebase ID token required.' }) };
   }
 
-  const keyId = process.env.RAZORPAY_KEY_ID;
-  const keySecret = process.env.RAZORPAY_KEY_SECRET;
-  const supabaseUrl = process.env.VITE_SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const keyId = cleanEnvValue(process.env.RAZORPAY_KEY_ID) || cleanEnvValue(process.env.VITE_RAZORPAY_KEY_ID);
+  const keySecret = cleanEnvValue(process.env.RAZORPAY_KEY_SECRET);
+  const supabaseUrl = cleanEnvValue(process.env.VITE_SUPABASE_URL);
+  const serviceKey = cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY);
   if (!keyId || !keySecret || !supabaseUrl || !serviceKey) {
     return {
       statusCode: 500,
@@ -96,7 +109,14 @@ export async function handler(event) {
   });
   if (!rzpRes.ok) {
     const errText = await rzpRes.text();
-    return { statusCode: 502, body: JSON.stringify({ error: 'Razorpay order failed', detail: errText }) };
+    let detail = errText;
+    try {
+      const parsed = JSON.parse(errText);
+      detail = parsed?.error?.description || errText;
+    } catch {
+      // keep raw text
+    }
+    return { statusCode: 502, body: JSON.stringify({ error: `Razorpay error: ${detail}` }) };
   }
   const rzpOrder = await rzpRes.json();
 
@@ -119,11 +139,17 @@ export async function handler(event) {
   return {
     statusCode: 200,
     body: JSON.stringify({
+      mode: 'razorpay',
       order: savedOrder,
       razorpayOrderId: rzpOrder.id,
       amount: rzpOrder.amount,
-      currency: 'INR',
-      keyId: process.env.VITE_RAZORPAY_KEY_ID || keyId,
+      currency: rzpOrder.currency || 'INR',
+      razorpayOrder: {
+        id: rzpOrder.id,
+        amount: rzpOrder.amount,
+        currency: rzpOrder.currency || 'INR',
+      },
+      keyId: cleanEnvValue(process.env.VITE_RAZORPAY_KEY_ID) || keyId,
     }),
   };
 }

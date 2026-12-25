@@ -86,9 +86,21 @@ const demoHmacSecret = crypto.randomBytes(32).toString('hex');
 
 const GIFT_WRAP_FEE = 99;
 
+function cleanEnvSecret(raw: string | undefined): string {
+  const trimmed = (raw ?? '').trim().replace(/^['"]|['"]$/g, '').trim();
+  if (!trimmed) return '';
+  const lower = trimmed.toLowerCase();
+  if (lower === 'none' || lower === 'n/a' || lower === 'unset' || lower === 'no key selected') {
+    return '';
+  }
+  return trimmed;
+}
+
 function getRazorpayCredentials() {
-  const keyId = process.env['RAZORPAY_KEY_ID']?.trim();
-  const keySecret = process.env['RAZORPAY_KEY_SECRET']?.trim();
+  const keyId =
+    cleanEnvSecret(process.env['RAZORPAY_KEY_ID']) ||
+    cleanEnvSecret(process.env['VITE_RAZORPAY_KEY_ID']);
+  const keySecret = cleanEnvSecret(process.env['RAZORPAY_KEY_SECRET']);
   if (keyId && keySecret) return { keyId, keySecret };
   return null;
 }
@@ -1380,7 +1392,7 @@ app.post('/api/payments/create-order', paymentLimiter, requireAuth, async (req: 
     const loyaltyPointsUsed = Math.max(0, maxRedeemable);
 
     const totalAmount = Math.max(1, subtotalAmount - discountAmount - loyaltyPointsUsed + giftWrapFee);
-    const amountPaise = totalAmount * 100;
+    const amountPaise = Math.round(totalAmount * 100);
 
     const itemSnapshots = cartRows.map((i) => ({
       productId: i.productId,
@@ -1394,12 +1406,31 @@ app.post('/api/payments/create-order', paymentLimiter, requireAuth, async (req: 
     const creds = getRazorpayCredentials();
     if (creds) {
       const razorpay = new Razorpay({ key_id: creds.keyId, key_secret: creds.keySecret });
-      const rzpOrder = await razorpay.orders.create({
-        amount: amountPaise,
-        currency: 'INR',
-        receipt: `krt_${crypto.randomBytes(6).toString('hex')}`,
-        notes: { user_uid: decoded.uid },
-      });
+      let rzpOrder: { id: string; amount: string | number; currency: string };
+      try {
+        rzpOrder = await razorpay.orders.create({
+          amount: amountPaise,
+          currency: 'INR',
+          receipt: `krt_${crypto.randomBytes(6).toString('hex')}`,
+          notes: { user_uid: decoded.uid },
+        });
+      } catch (rzpErr: unknown) {
+        const errObj = rzpErr as {
+          statusCode?: number;
+          error?: { description?: string; code?: string; reason?: string };
+          message?: string;
+        };
+        const detail =
+          errObj?.error?.description ||
+          errObj?.error?.reason ||
+          errObj?.message ||
+          'Razorpay API rejected the order request.';
+        console.error('Razorpay orders.create failed:', errObj?.statusCode ?? '', detail);
+        res.status(502).json({
+          error: `Razorpay error: ${detail}`,
+        });
+        return;
+      }
       const order = await createPendingOrder({
         userUid: decoded.uid,
         items: itemSnapshots,

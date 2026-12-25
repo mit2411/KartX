@@ -130,6 +130,18 @@ export function CheckoutPage({ onConfirmed }: { onConfirmed: (order: Order) => v
     setError(null);
     setSubmitting(true);
     try {
+      // Ensure local optimistic cart items are synced to the server before order creation
+      if (cartItems.length > 0) {
+        await Promise.allSettled(
+          cartItems.map((item) =>
+            authFetch(`/api/cart/${item.productId}`, {
+              method: 'PUT',
+              body: JSON.stringify({ quantity: item.quantity }),
+            }),
+          ),
+        );
+      }
+
       // Geocode delivery address via Nominatim if coordinates aren't already pinned
       let coords = address.lat && address.lng ? { lat: address.lat, lng: address.lng } : null;
       if (!coords) {
@@ -153,7 +165,7 @@ export function CheckoutPage({ onConfirmed }: { onConfirmed: (order: Order) => v
           loyaltyPointsToRedeem: pointsUsed,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(data.error ?? 'Could not create payment order.');
         return;
@@ -168,53 +180,72 @@ export function CheckoutPage({ onConfirmed }: { onConfirmed: (order: Order) => v
         return;
       }
 
-      const ok = await loadRazorpayScript();
-      if (!ok || !window.Razorpay) {
-        await updateStatus(data.order.id, 'failed');
-        setError('Unable to load Razorpay Checkout script.');
+      if (!data.keyId || !data.razorpayOrder?.id) {
+        setError('Payment configuration returned incomplete Razorpay order data.');
         return;
       }
 
+      const ok = await loadRazorpayScript();
+      if (!ok || !window.Razorpay) {
+        await updateStatus(data.order.id, 'failed');
+        setError('Unable to load Razorpay Checkout script. Check your internet or ad blocker.');
+        return;
+      }
+
+      let paymentHandled = false;
+      const cleanPhone = address.phone.replace(/[^\d+]/g, '');
+
       const rzp = new window.Razorpay({
         key: data.keyId,
-        amount: data.razorpayOrder.amount,
-        currency: data.razorpayOrder.currency,
+        amount: Number(data.razorpayOrder.amount),
+        currency: data.razorpayOrder.currency || 'INR',
         name: 'Kartx',
         description: `Order #${data.order.id}`,
         order_id: data.razorpayOrder.id,
         prefill: {
           name: address.fullName,
-          email: profile?.email ?? undefined,
-          contact: address.phone,
+          email: profile?.email ?? firebaseUser?.email ?? undefined,
+          contact: cleanPhone || undefined,
         },
         theme: { color: '#1E3A8A' },
         handler: async (response) => {
-          const vRes = await authFetch('/api/payments/verify', {
-            method: 'POST',
-            body: JSON.stringify({
-              orderId: data.order.id,
-              razorpayOrderId: response.razorpay_order_id,
-              razorpayPaymentId: response.razorpay_payment_id,
-              razorpaySignature: response.razorpay_signature,
-            }),
-          });
-          const vData = await vRes.json();
-          if (!vRes.ok) {
-            setError(vData.error ?? 'Signature verification failed.');
-            return;
+          paymentHandled = true;
+          try {
+            const vRes = await authFetch('/api/payments/verify', {
+              method: 'POST',
+              body: JSON.stringify({
+                orderId: data.order.id,
+                razorpayOrderId: response.razorpay_order_id,
+                razorpayPaymentId: response.razorpay_payment_id,
+                razorpaySignature: response.razorpay_signature,
+              }),
+            });
+            const vData = await vRes.json().catch(() => ({}));
+            if (!vRes.ok) {
+              setError(vData.error ?? 'Signature verification failed.');
+              return;
+            }
+            setAppliedCoupon(null);
+            await Promise.all([refreshCart(true), refreshProducts(), refreshProfile()]);
+            onConfirmed(vData.order);
+          } catch (verifyErr) {
+            setError(
+              verifyErr instanceof Error
+                ? verifyErr.message
+                : 'Payment completed, but verification failed. Please check Orders.',
+            );
           }
-          setAppliedCoupon(null);
-          await Promise.all([refreshCart(), refreshProducts(), refreshProfile()]);
-          onConfirmed(vData.order);
         },
         modal: {
           ondismiss: async () => {
+            if (paymentHandled) return;
             await updateStatus(data.order.id, 'cancelled');
             showToast('Payment cancelled.', 'info');
           },
         },
       });
       rzp.on('payment.failed', async (fail) => {
+        if (paymentHandled) return;
         await updateStatus(data.order.id, 'failed');
         setError(fail.error?.description ?? 'Payment failed. Please retry.');
       });
@@ -234,7 +265,7 @@ export function CheckoutPage({ onConfirmed }: { onConfirmed: (order: Order) => v
         method: 'POST',
         body: JSON.stringify({ orderId: demoModal.order.id }),
       });
-      const signData = await signRes.json();
+      const signData = await signRes.json().catch(() => ({}));
       if (!signRes.ok) {
         setError(signData.error ?? 'Failed to prepare verification.');
         return;
@@ -248,15 +279,17 @@ export function CheckoutPage({ onConfirmed }: { onConfirmed: (order: Order) => v
           razorpaySignature: signData.razorpaySignature,
         }),
       });
-      const vData = await vRes.json();
+      const vData = await vRes.json().catch(() => ({}));
       if (!vRes.ok) {
         setError(vData.error ?? 'Verification failed.');
         return;
       }
       setDemoModal(null);
       setAppliedCoupon(null);
-      await Promise.all([refreshCart(), refreshProducts(), refreshProfile()]);
+      await Promise.all([refreshCart(true), refreshProducts(), refreshProfile()]);
       onConfirmed(vData.order);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to verify demo payment.');
     } finally {
       setDemoBusy(false);
     }

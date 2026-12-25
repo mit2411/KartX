@@ -1,10 +1,23 @@
 // Netlify Function: Verify Razorpay HMAC-SHA256 Payment Signature
 // Atomically marks order paid, inserts initial order_tracking row, notifies user, and clears cart.
 import crypto from 'node:crypto';
+import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
 import { dispatchOrderComms } from './notify-order.mjs';
 
+function cleanEnvValue(raw) {
+  const trimmed = String(raw || '').trim().replace(/^['"]|['"]$/g, '').trim();
+  const lower = trimmed.toLowerCase();
+  if (!trimmed || lower === 'none' || lower === 'n/a' || lower === 'unset' || lower === 'no key selected') {
+    return '';
+  }
+  return trimmed;
+}
+
 async function verifyFirebaseIdToken(idToken) {
-  const apiKey = (process.env.FIREBASE_API_KEY || process.env.VITE_FIREBASE_API_KEY || '').trim();
+  const apiKey =
+    cleanEnvValue(process.env.FIREBASE_API_KEY) ||
+    cleanEnvValue(process.env.VITE_FIREBASE_API_KEY) ||
+    cleanEnvValue(firebaseConfig?.apiKey);
   if (!apiKey) {
     return { error: 'SERVER_MISSING_FIREBASE_API_KEY' };
   }
@@ -42,16 +55,18 @@ export async function handler(event) {
     return { statusCode: 401, body: JSON.stringify({ error: 'Authentication required.' }) };
   }
 
-  const keySecret = process.env.RAZORPAY_KEY_SECRET;
-  const supabaseUrl = process.env.VITE_SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const keySecret = cleanEnvValue(process.env.RAZORPAY_KEY_SECRET);
+  const supabaseUrl = cleanEnvValue(process.env.VITE_SUPABASE_URL);
+  const serviceKey = cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY);
   if (!keySecret || !supabaseUrl || !serviceKey) {
     return { statusCode: 500, body: JSON.stringify({ error: 'Missing server configuration.' }) };
   }
 
-  const { orderId, razorpay_order_id, razorpay_payment_id, razorpay_signature } = JSON.parse(
-    event.body || '{}',
-  );
+  const payload = JSON.parse(event.body || '{}');
+  const orderId = payload.orderId;
+  const razorpay_order_id = payload.razorpay_order_id || payload.razorpayOrderId;
+  const razorpay_payment_id = payload.razorpay_payment_id || payload.razorpayPaymentId;
+  const razorpay_signature = payload.razorpay_signature || payload.razorpaySignature;
   if (!orderId || !razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
     return { statusCode: 400, body: JSON.stringify({ error: 'Incomplete payment verification payload.' }) };
   }
