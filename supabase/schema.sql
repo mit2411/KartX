@@ -226,42 +226,92 @@ alter table public.tracking_sessions enable row level security;
 alter table public.push_subscriptions enable row level security;
 alter table public.admin_alerts enable row level security;
 
--- Public read access for catalog, coupons & reviews
+-- Public read access for catalog, coupons & reviews (safe to re-run)
+drop policy if exists "Public read categories" on public.categories;
 create policy "Public read categories" on public.categories for select using (true);
+drop policy if exists "Public read products" on public.products;
 create policy "Public read products" on public.products for select using (true);
+drop policy if exists "Public read coupons" on public.coupons;
 create policy "Public read coupons" on public.coupons for select using (active = true);
+drop policy if exists "Public read reviews" on public.reviews;
 create policy "Public read reviews" on public.reviews for select using (true);
 
 -- Owner-scoped policies (uses JWT sub claim matching Firebase UID)
+drop policy if exists "Users can view own profile" on public.users;
+drop policy if exists "Users can insert own profile" on public.users;
+drop policy if exists "Users can update own profile" on public.users;
+drop policy if exists "Own user profile" on public.users;
 create policy "Own user profile" on public.users for all using (auth.jwt()->>'sub' = uid) with check (auth.jwt()->>'sub' = uid);
+
+drop policy if exists "Own cart" on public.cart;
 create policy "Own cart" on public.cart for all using (auth.jwt()->>'sub' = user_uid) with check (auth.jwt()->>'sub' = user_uid);
+drop policy if exists "Own orders" on public.orders;
 create policy "Own orders" on public.orders for all using (auth.jwt()->>'sub' = user_uid) with check (auth.jwt()->>'sub' = user_uid);
+drop policy if exists "Own tracking read" on public.order_tracking;
 create policy "Own tracking read" on public.order_tracking for select using (
   exists (select 1 from public.orders o where o.id = order_id and o.user_uid = auth.jwt()->>'sub')
 );
+drop policy if exists "Own tracking session read" on public.tracking_sessions;
 create policy "Own tracking session read" on public.tracking_sessions for select using (
   exists (select 1 from public.orders o where o.id = order_id and o.user_uid = auth.jwt()->>'sub')
 );
+drop policy if exists "Own wishlist" on public.wishlist;
 create policy "Own wishlist" on public.wishlist for all using (auth.jwt()->>'sub' = user_uid) with check (auth.jwt()->>'sub' = user_uid);
+drop policy if exists "Own reviews insert" on public.reviews;
 create policy "Own reviews insert" on public.reviews for insert with check (auth.jwt()->>'sub' = user_uid);
+drop policy if exists "Own reviews update" on public.reviews;
 create policy "Own reviews update" on public.reviews for update using (auth.jwt()->>'sub' = user_uid);
+drop policy if exists "Own reviews delete" on public.reviews;
 create policy "Own reviews delete" on public.reviews for delete using (auth.jwt()->>'sub' = user_uid);
+drop policy if exists "Own addresses" on public.addresses;
 create policy "Own addresses" on public.addresses for all using (auth.jwt()->>'sub' = user_uid) with check (auth.jwt()->>'sub' = user_uid);
+drop policy if exists "Own notifications" on public.notifications;
 create policy "Own notifications" on public.notifications for all using (auth.jwt()->>'sub' = user_uid) with check (auth.jwt()->>'sub' = user_uid);
+drop policy if exists "Own help tickets" on public.help_tickets;
 create policy "Own help tickets" on public.help_tickets for all using (auth.jwt()->>'sub' = user_uid) with check (auth.jwt()->>'sub' = user_uid);
+drop policy if exists "Own call recordings" on public.call_recordings;
 create policy "Own call recordings" on public.call_recordings for all using (auth.jwt()->>'sub' = user_uid) with check (auth.jwt()->>'sub' = user_uid);
+drop policy if exists "Own push subscriptions" on public.push_subscriptions;
 create policy "Own push subscriptions" on public.push_subscriptions for all using (auth.jwt()->>'sub' = user_uid) with check (auth.jwt()->>'sub' = user_uid);
 
 -- Service-role only tables (message_logs, admin_alerts) deny direct anon access by default.
 
--- Enable Realtime on live tables
-alter publication supabase_realtime add table public.orders;
-alter publication supabase_realtime add table public.order_tracking;
-alter publication supabase_realtime add table public.notifications;
-alter publication supabase_realtime add table public.reviews;
-alter publication supabase_realtime add table public.admin_alerts;
-alter publication supabase_realtime add table public.tracking_sessions;
-alter publication supabase_realtime add table public.help_tickets;
+-- Enable Realtime on live tables (safe to re-run)
+do $$
+begin
+  alter publication supabase_realtime add table public.orders;
+exception when duplicate_object then null;
+end $$;
+do $$
+begin
+  alter publication supabase_realtime add table public.order_tracking;
+exception when duplicate_object then null;
+end $$;
+do $$
+begin
+  alter publication supabase_realtime add table public.notifications;
+exception when duplicate_object then null;
+end $$;
+do $$
+begin
+  alter publication supabase_realtime add table public.reviews;
+exception when duplicate_object then null;
+end $$;
+do $$
+begin
+  alter publication supabase_realtime add table public.admin_alerts;
+exception when duplicate_object then null;
+end $$;
+do $$
+begin
+  alter publication supabase_realtime add table public.tracking_sessions;
+exception when duplicate_object then null;
+end $$;
+do $$
+begin
+  alter publication supabase_realtime add table public.help_tickets;
+exception when duplicate_object then null;
+end $$;
 
 -- Supabase Storage bucket note:
 -- Create a private bucket named "call-recordings" for Help Center audio uploads when deploying standalone on Supabase.
@@ -311,9 +361,11 @@ create table if not exists public.site_pages (
 
 alter table public.site_pages enable row level security;
 
+drop policy if exists "Public read site_pages" on public.site_pages;
 create policy "Public read site_pages" on public.site_pages
   for select using (true);
 
+drop policy if exists "Admin manage site_pages" on public.site_pages;
 create policy "Admin manage site_pages" on public.site_pages
   for all using (
     exists (
