@@ -791,7 +791,7 @@ export function CheckoutPage({ onConfirmed }: { onConfirmed: (order: Order) => v
               <span className="font-mono tabular-nums">+{formatMoney(pricing.platformFee, currency)}</span>
             </div>
             <div className="flex justify-between text-gray-600 dark:text-slate-400">
-              <span>GST (18%)</span>
+              <span>GST (₹15–₹50)</span>
               <span className="font-mono tabular-nums">+{formatMoney(pricing.gstAmount, currency)}</span>
             </div>
           </div>
@@ -803,7 +803,7 @@ export function CheckoutPage({ onConfirmed }: { onConfirmed: (order: Order) => v
           <div className="pt-4 border-t border-gray-200 dark:border-slate-800 flex justify-between items-center">
             <div>
               <span className="font-display font-semibold">Payable Total</span>
-              <p className="text-[11px] text-gray-500">Incl. delivery, platform fee &amp; 18% GST</p>
+              <p className="text-[11px] text-gray-500">Incl. delivery, platform fee &amp; GST (₹15–₹50)</p>
             </div>
             <span className="font-mono text-xl font-semibold text-[#1E3A8A] dark:text-blue-400 tabular-nums">
               {formatMoney(grandTotal, currency)}

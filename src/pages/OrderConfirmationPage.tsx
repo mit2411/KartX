@@ -138,7 +138,7 @@ export function OrderConfirmationPage({
                 <span className="font-mono tabular-nums">+{formatMoney(platformFee, currency)}</span>
               </div>
               <div className="flex justify-between text-gray-600 dark:text-slate-300">
-                <span>GST (18%)</span>
+                <span>GST (₹15–₹50)</span>
                 <span className="font-mono tabular-nums">+{formatMoney(gstAmount, currency)}</span>
               </div>
               <div className="pt-2 border-t border-gray-200 dark:border-slate-700 flex justify-between font-bold text-[#1F2937] dark:text-white">

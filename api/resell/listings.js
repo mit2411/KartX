@@ -61,14 +61,26 @@ export default async function handler(req, res) {
 
   if (req.method === 'POST') {
     const body = await parseBody(req);
-    const productId = body?.productId;
+    const isCustom = body?.mode === 'custom' || !body?.productId;
+    const rawProductId = body?.productId;
     const resellPrice = Math.round(Number(body?.resellPrice) || 0);
-    if (!productId || resellPrice <= 0) {
-      sendJson(res, 400, { error: 'Valid productId and resellPrice are required.' });
+    const productName = String(body?.productName || '').trim().slice(0, 160);
+    if (resellPrice <= 0 || (isCustom && productName.length < 2)) {
+      sendJson(res, 400, { error: 'Please enter a valid product name and selling price.' });
       return;
     }
 
-    const basePrice = Math.max(1, Math.round(Number(body?.basePrice) || resellPrice));
+    const rawImg = String(body?.productImage || '').trim();
+    const safeImage =
+      (/^https?:\/\/\S+$/i.test(rawImg) && rawImg.length <= 1000) ||
+      (/^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(rawImg) && rawImg.length <= 1500000)
+        ? rawImg
+        : 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?auto=format&fit=crop&w=800&q=80';
+
+    const productId = isCustom
+      ? `custom-${Date.now().toString(36)}`
+      : String(rawProductId);
+    const basePrice = Math.max(1, Math.round(Number(body?.basePrice) || Math.round(resellPrice * 0.8)));
     const finalSellPrice = Math.max(basePrice, resellPrice);
     const profitPerUnit = finalSellPrice - basePrice;
     const sellerName =
@@ -84,10 +96,10 @@ export default async function handler(req, res) {
       seller_name: sellerName,
       resell_code: resellCode,
       is_published: isPublished,
-      product_id: String(productId),
-      product_name: String(body?.productName || 'Product').slice(0, 160),
-      product_image: String(body?.productImage || ''),
-      category: String(body?.category || 'General').slice(0, 60),
+      product_id: productId,
+      product_name: productName || 'Product',
+      product_image: safeImage,
+      category: String(body?.category || 'Accessories').slice(0, 60),
       base_price: basePrice,
       resell_price: finalSellPrice,
       profit_per_unit: profitPerUnit,

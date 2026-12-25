@@ -2212,10 +2212,18 @@ export async function getResellListingByCode(code: string) {
 export async function createOrUpdateResellListing(params: {
   userUid: string;
   sellerName?: string;
-  productId: number;
+  productId?: number;
   resellPrice: number;
   note?: string;
   isPublished?: boolean;
+  customProduct?: {
+    name: string;
+    category: string;
+    basePrice: number;
+    imageUrl?: string;
+    description?: string;
+    stock?: number;
+  };
 }) {
   return memoryStore.createOrUpdateResellListing(params);
 }

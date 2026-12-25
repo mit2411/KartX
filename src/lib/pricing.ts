@@ -2,7 +2,14 @@ export const FREE_DELIVERY_THRESHOLD = 200;
 export const DELIVERY_FEE_UNDER_THRESHOLD = 99;
 export const PLATFORM_FEE = 9;
 export const GST_RATE = 0.18;
+export const MIN_GST = 15;
+export const MAX_GST = 50;
 export const DEFAULT_GIFT_WRAP_FEE = 99;
+
+export function calculateGstAmount(taxablePlusPlatform: number): number {
+  const raw = Math.round(Math.max(0, taxablePlusPlatform) * GST_RATE);
+  return Math.min(MAX_GST, Math.max(MIN_GST, raw));
+}
 
 export interface OrderPricingInput {
   subtotal: number;
@@ -59,7 +66,7 @@ export function calculateOrderPricing(input: OrderPricingInput): OrderPricingBre
   const freeDeliveryUnlocked = subtotal >= FREE_DELIVERY_THRESHOLD;
   const deliveryFee = freeDeliveryUnlocked ? 0 : DELIVERY_FEE_UNDER_THRESHOLD;
   const platformFee = PLATFORM_FEE;
-  const gstAmount = Math.round((taxableSubtotal + platformFee) * GST_RATE);
+  const gstAmount = calculateGstAmount(taxableSubtotal + platformFee);
   const totalAmount = Math.max(
     1,
     taxableSubtotal + giftWrapFee + deliveryFee + platformFee + gstAmount,

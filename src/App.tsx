@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { Suspense, lazy, useState } from 'react';
 import { AnimatePresence } from 'framer-motion';
 import { AmbientBackground } from './components/AmbientBackground.tsx';
 import { ChatWidget } from './components/ChatWidget.tsx';
@@ -8,34 +8,50 @@ import { PageTransition } from './components/MotionPrimitives.tsx';
 import { AppProvider, useApp } from './lib/context.tsx';
 import { logOut } from './lib/firebase.ts';
 import { OfflineIndicator } from './lib/pwa.tsx';
-import {
-  AddressesPage,
-  CouponsPage,
-  NotificationsPage,
-  ReviewsHubPage,
-  WishlistPage,
-} from './pages/AccountPages.tsx';
-import { AdminPage } from './pages/AdminPage.tsx';
-import { ForgotPasswordPage, LoginPage, ProfilePage } from './pages/AuthPages.tsx';
-import { BranchesPage } from './pages/BranchesPage.tsx';
-import { CartPage } from './pages/CartPage.tsx';
-import { CatalogPage, ComparePage } from './pages/CatalogPages.tsx';
-import { CheckoutPage } from './pages/CheckoutPage.tsx';
-import { HelpCenterPage } from './pages/HelpCenterPage.tsx';
 import { HomePage } from './pages/HomePage.tsx';
-import { ResellPage } from './pages/ResellPage.tsx';
-import {
-  AboutPage,
-  ContactPage,
-  FaqPage,
-  NotFoundPage,
-} from './pages/InfoPages.tsx';
-import { OrderConfirmationPage } from './pages/OrderConfirmationPage.tsx';
-import { OrdersPage } from './pages/OrdersPage.tsx';
-import { PolicyPage } from './pages/PolicyPages.tsx';
-import { ProductDetailPage } from './pages/ProductDetailPage.tsx';
-import { TrackingPage } from './pages/TrackingPage.tsx';
 import type { Order } from './types.ts';
+
+const AdminPage = lazy(() => import('./pages/AdminPage.tsx').then((m) => ({ default: m.AdminPage })));
+const BranchesPage = lazy(() => import('./pages/BranchesPage.tsx').then((m) => ({ default: m.BranchesPage })));
+const CartPage = lazy(() => import('./pages/CartPage.tsx').then((m) => ({ default: m.CartPage })));
+const CatalogPage = lazy(() => import('./pages/CatalogPages.tsx').then((m) => ({ default: m.CatalogPage })));
+const ComparePage = lazy(() => import('./pages/CatalogPages.tsx').then((m) => ({ default: m.ComparePage })));
+const CheckoutPage = lazy(() => import('./pages/CheckoutPage.tsx').then((m) => ({ default: m.CheckoutPage })));
+const HelpCenterPage = lazy(() => import('./pages/HelpCenterPage.tsx').then((m) => ({ default: m.HelpCenterPage })));
+const ResellPage = lazy(() => import('./pages/ResellPage.tsx').then((m) => ({ default: m.ResellPage })));
+const OrderConfirmationPage = lazy(() =>
+  import('./pages/OrderConfirmationPage.tsx').then((m) => ({ default: m.OrderConfirmationPage })),
+);
+const OrdersPage = lazy(() => import('./pages/OrdersPage.tsx').then((m) => ({ default: m.OrdersPage })));
+const PolicyPage = lazy(() => import('./pages/PolicyPages.tsx').then((m) => ({ default: m.PolicyPage })));
+const ProductDetailPage = lazy(() =>
+  import('./pages/ProductDetailPage.tsx').then((m) => ({ default: m.ProductDetailPage })),
+);
+const TrackingPage = lazy(() => import('./pages/TrackingPage.tsx').then((m) => ({ default: m.TrackingPage })));
+const LoginPage = lazy(() => import('./pages/AuthPages.tsx').then((m) => ({ default: m.LoginPage })));
+const ForgotPasswordPage = lazy(() =>
+  import('./pages/AuthPages.tsx').then((m) => ({ default: m.ForgotPasswordPage })),
+);
+const ProfilePage = lazy(() => import('./pages/AuthPages.tsx').then((m) => ({ default: m.ProfilePage })));
+const AddressesPage = lazy(() => import('./pages/AccountPages.tsx').then((m) => ({ default: m.AddressesPage })));
+const CouponsPage = lazy(() => import('./pages/AccountPages.tsx').then((m) => ({ default: m.CouponsPage })));
+const NotificationsPage = lazy(() =>
+  import('./pages/AccountPages.tsx').then((m) => ({ default: m.NotificationsPage })),
+);
+const ReviewsHubPage = lazy(() => import('./pages/AccountPages.tsx').then((m) => ({ default: m.ReviewsHubPage })));
+const WishlistPage = lazy(() => import('./pages/AccountPages.tsx').then((m) => ({ default: m.WishlistPage })));
+const AboutPage = lazy(() => import('./pages/InfoPages.tsx').then((m) => ({ default: m.AboutPage })));
+const ContactPage = lazy(() => import('./pages/InfoPages.tsx').then((m) => ({ default: m.ContactPage })));
+const FaqPage = lazy(() => import('./pages/InfoPages.tsx').then((m) => ({ default: m.FaqPage })));
+const NotFoundPage = lazy(() => import('./pages/InfoPages.tsx').then((m) => ({ default: m.NotFoundPage })));
+
+function RouteFallback() {
+  return (
+    <div className="min-h-[45vh] flex items-center justify-center">
+      <div className="h-8 w-8 rounded-full border-2 border-[#1E3A8A]/20 border-t-[#1E3A8A] animate-spin" />
+    </div>
+  );
+}
 
 function KartxRouter() {
   const {
@@ -153,7 +169,9 @@ function KartxRouter() {
 
         <main className="flex-1">
           <AnimatePresence mode="wait">
-            <PageTransition routeKey={path}>{renderPage()}</PageTransition>
+            <PageTransition routeKey={path}>
+              <Suspense fallback={<RouteFallback />}>{renderPage()}</Suspense>
+            </PageTransition>
           </AnimatePresence>
         </main>
 

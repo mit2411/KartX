@@ -282,6 +282,7 @@ interface MemResellListing {
   soldCount: number;
   totalEarned: number;
   note: string;
+  isCustom?: boolean;
   createdAt: Date;
 }
 
@@ -681,21 +682,73 @@ export const memoryStore = {
   async createOrUpdateResellListing(params: {
     userUid: string;
     sellerName?: string;
-    productId: number;
+    productId?: number;
     resellPrice: number;
     note?: string;
     isPublished?: boolean;
+    customProduct?: {
+      name: string;
+      category: string;
+      basePrice: number;
+      imageUrl?: string;
+      description?: string;
+      stock?: number;
+    };
   }) {
-    const product = state.products.find((p) => p.id === params.productId);
-    if (!product) throw new Error('PRODUCT_NOT_FOUND');
-    const cleanPrice = Math.max(product.price, Math.round(params.resellPrice));
-    const profitPerUnit = cleanPrice - product.price;
     const cleanSellerName = (params.sellerName ?? '').trim().slice(0, 60) || 'Kartx Reseller';
     const isPublished = params.isPublished !== undefined ? Boolean(params.isPublished) : true;
+    let product = params.productId ? state.products.find((p) => p.id === params.productId) : undefined;
+    let isCustom = false;
+    let effectiveBasePrice = product?.price ?? 0;
 
-    const existing = state.resellListings.find(
-      (r) => r.userUid === params.userUid && r.productId === params.productId,
-    );
+    if (params.customProduct && !product) {
+      const customName = params.customProduct.name.trim().slice(0, 140);
+      const customCat = params.customProduct.category.trim().slice(0, 60) || 'Accessories';
+      effectiveBasePrice = Math.max(1, Math.round(params.customProduct.basePrice));
+      const sellPrice = Math.max(effectiveBasePrice, Math.round(params.resellPrice));
+      const safeImage =
+        (params.customProduct.imageUrl ?? '').trim() ||
+        'https://images.unsplash.com/photo-1523275335684-37898b6baf30?auto=format&fit=crop&w=800&q=80';
+      const newProductId = state.seq.product++;
+      const slugBase = customName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 60) || 'seller-item';
+      const newProduct: MemProduct = {
+        id: newProductId,
+        slug: `${slugBase}-${newProductId}`,
+        name: customName,
+        description:
+          (params.customProduct.description ?? params.note ?? '').trim().slice(0, 500) ||
+          `Listed directly by verified seller ${cleanSellerName} on Kartx Reseller Marketplace.`,
+        price: sellPrice,
+        originalPrice: Math.round(sellPrice * 1.2),
+        imageUrl: safeImage,
+        stock: Math.max(1, Math.min(500, Math.round(params.customProduct.stock ?? 50))),
+        category: customCat,
+        specs: `Seller Listing · Offered by ${cleanSellerName} · Verified Kartx Checkout`,
+        rating: 4.7,
+        reviewCount: 0,
+        isFeatured: false,
+        createdAt: new Date(),
+      };
+      state.products.unshift(newProduct);
+      product = newProduct;
+      isCustom = true;
+    }
+
+    if (!product) throw new Error('PRODUCT_NOT_FOUND');
+
+    const basePrice = isCustom ? effectiveBasePrice : product.price;
+    const cleanPrice = Math.max(basePrice, Math.round(params.resellPrice));
+    const profitPerUnit = cleanPrice - basePrice;
+
+    const existing = !isCustom
+      ? state.resellListings.find(
+          (r) => r.userUid === params.userUid && r.productId === product!.id,
+        )
+      : undefined;
     if (existing) {
       existing.resellPrice = cleanPrice;
       existing.profitPerUnit = profitPerUnit;
@@ -716,12 +769,13 @@ export const memoryStore = {
       productName: product.name,
       productImage: product.imageUrl,
       category: product.category,
-      basePrice: product.price,
+      basePrice,
       resellPrice: cleanPrice,
       profitPerUnit,
       soldCount: 0,
       totalEarned: 0,
       note: (params.note ?? '').slice(0, 240),
+      isCustom,
       createdAt: new Date(),
     };
     state.resellListings.push(created);

@@ -45,14 +45,14 @@ function buildFallbackReply(message) {
   if (/\b(delivery|shipping|fee|gst|tax|platform|200|99)\b/.test(lower)) {
     return {
       reply:
-        'Kartx fee breakdown:\n• Delivery: ₹99 below ₹200, FREE on ₹200+\n• Platform Fee: ₹9 flat\n• GST: 18% (taxable amount + platform fee)\n• Optional Gift Wrap: ₹99.',
+        'Kartx fee breakdown:\n• Delivery: ₹99 below ₹200, FREE on ₹200+\n• Platform Fee: ₹9 flat\n• GST: 18% (capped between ₹15 and ₹50 per order)\n• Optional Gift Wrap: ₹99.',
       link: { label: 'View My Bag', path: '/cart' },
     };
   }
   if (/\b(resell|margin|profit|publish|earn)\b/.test(lower)) {
     return {
       reply:
-        'Open Reseller Hub (/resell) to pick any of our 10,000+ products, set your margin, publish to the live Marketplace so other accounts can view & order it, and share WhatsApp links.',
+        'Open Reseller Hub (/resell) to either pick from our 10,000+ catalog OR upload your own custom product (name, photo, price), publish to the live Marketplace for all accounts, and share WhatsApp links.',
       link: { label: 'Open Reseller Hub', path: '/resell' },
     };
   }
@@ -86,7 +86,7 @@ function buildFallbackReply(message) {
   }
   return {
     reply:
-      'Kartx offers 10,000+ products with FREE delivery on ₹200+ (₹99 below ₹200), ₹9 platform fee, 18% GST, Razorpay & UPI QR checkout, live order tracking, 14 branches, and a multi-account Reseller Marketplace!',
+      'Kartx offers 10,000+ products with FREE delivery on ₹200+ (₹99 below ₹200), ₹9 platform fee, GST ₹15–₹50 per order, Razorpay & UPI QR checkout, live order tracking, 14 branches, and a Reseller Marketplace (catalog + custom seller products)!',
     link: { label: 'Browse 10,000+ Products', path: '/shop' },
   };
 }
@@ -117,7 +117,7 @@ export default async function handler(req, res) {
       'You are Kartx AI Help Assistant, a friendly, concise shopping & support helper for Kartx India.',
       'Reply in the same language the user writes (English, Hindi, or Hinglish). Keep replies concise (under 120 words).',
       'Catalog: 10,000+ products across 9 categories (Electronics, Fashion, Home, Books, Accessories, Beauty, Sports, Toys, Grocery).',
-      'Delivery & Fees: ₹99 delivery below ₹200, FREE delivery on ₹200+. Platform fee ₹9. GST 18%.',
+      'Delivery & Fees: ₹99 delivery below ₹200, FREE delivery on ₹200+. Platform fee ₹9. GST 18% capped strictly between ₹15 and ₹50 per order.',
       'Payments: Razorpay Gateway (HMAC-SHA256 verified) and direct UPI QR Scanner (mitpatel24112007@okhdfcbank) with 12-digit UTR verification.',
       'Coupons: KARTX10 (10% off above ₹1,000, max ₹750) and WELCOME20 (20% off above ₹2,000, max ₹1,200).',
       'Tracking: Live courier map tracking at /orders. Returns: 14-day returns, 1-year warranty. Reseller Hub: /resell. Branches (14 Indian cities): /branches.',

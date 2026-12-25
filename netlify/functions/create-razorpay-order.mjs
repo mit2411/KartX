@@ -146,7 +146,7 @@ export async function handler(event) {
     const taxableSubtotal = Math.max(0, subtotal - discountAmount - loyaltyPointsUsed);
     const deliveryFee = subtotal > 0 && subtotal < 200 ? 99 : 0;
     const platformFee = subtotal > 0 ? 9 : 0;
-    const gstAmount = subtotal > 0 ? Math.round((taxableSubtotal + platformFee) * 0.18) : 0;
+    const gstAmount = subtotal > 0 ? Math.min(50, Math.max(15, Math.round((taxableSubtotal + platformFee) * 0.18))) : 0;
     const amountInr = Math.max(1, taxableSubtotal + giftWrapFee + deliveryFee + platformFee + gstAmount);
     const upiOrderRef = `KRTUPI${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
     const trackingId = `KRT-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
@@ -295,7 +295,7 @@ export async function handler(event) {
   const taxableSubtotal = Math.max(0, subtotal - discountAmount - loyaltyPointsUsed);
   const deliveryFee = subtotal > 0 && subtotal < 200 ? 99 : 0;
   const platformFee = subtotal > 0 ? 9 : 0;
-  const gstAmount = subtotal > 0 ? Math.round((taxableSubtotal + platformFee) * 0.18) : 0;
+  const gstAmount = subtotal > 0 ? Math.min(50, Math.max(15, Math.round((taxableSubtotal + platformFee) * 0.18))) : 0;
   const amountInr = Math.max(1, taxableSubtotal + giftWrapFee + deliveryFee + platformFee + gstAmount);
   const amountPaise = Math.round(amountInr * 100);
 

@@ -84,6 +84,8 @@ import {
   DELIVERY_FEE_UNDER_THRESHOLD,
   FREE_DELIVERY_THRESHOLD,
   GST_RATE,
+  MAX_GST,
+  MIN_GST,
   PLATFORM_FEE,
   calculateOrderPricing,
 } from './src/lib/pricing.ts';
@@ -469,6 +471,8 @@ app.get('/api/config/payments', (_req: Request, res: Response) => {
     deliveryFeeBelowThreshold: DELIVERY_FEE_UNDER_THRESHOLD,
     platformFee: PLATFORM_FEE,
     gstRate: GST_RATE,
+    minGst: MIN_GST,
+    maxGst: MAX_GST,
   });
 });
 
@@ -2356,6 +2360,7 @@ function toPublicResellListing(
     sellerName: row.sellerName || 'Kartx Reseller',
     resellCode: row.resellCode,
     isPublished: row.isPublished !== false,
+    isCustom: Boolean((row as { isCustom?: boolean }).isCustom),
     isOwner: Boolean(viewerUid && row.userUid === viewerUid),
     createdAt: row.createdAt,
   };
@@ -2411,9 +2416,26 @@ app.get('/api/resell/listings', requireAuth, async (req: AuthRequest, res: Respo
   }
 });
 
+function sanitizeResellImageUrl(raw?: string): string {
+  const value = String(raw ?? '').trim();
+  if (!value) return '';
+  if (/^https?:\/\/\S+$/i.test(value) && value.length <= 1000) return value;
+  if (/^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(value) && value.length <= 1_500_000) {
+    return value;
+  }
+  return '';
+}
+
 app.post('/api/resell/listings', requireAuth, async (req: AuthRequest, res: Response) => {
   const schema = z.object({
-    productId: z.number().int().positive(),
+    mode: z.enum(['catalog', 'custom']).optional(),
+    productId: z.number().int().positive().optional(),
+    productName: z.string().trim().min(2).max(140).optional(),
+    productImage: z.string().max(1_500_000).optional(),
+    category: z.string().trim().max(60).optional(),
+    description: z.string().trim().max(500).optional(),
+    basePrice: z.number().finite().positive().max(1_000_000).optional(),
+    stock: z.number().int().min(1).max(500).optional(),
     resellPrice: z.number().finite().positive().max(1_000_000),
     note: z.string().trim().max(240).optional(),
     isPublished: z.boolean().optional(),
@@ -2422,6 +2444,11 @@ app.post('/api/resell/listings', requireAuth, async (req: AuthRequest, res: Resp
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid reseller listing data.' });
+    return;
+  }
+  const isCustom = parsed.data.mode === 'custom' || !parsed.data.productId;
+  if (isCustom && !parsed.data.productName) {
+    res.status(400).json({ error: 'Please enter a product name for your custom listing.' });
     return;
   }
   try {
@@ -2434,10 +2461,20 @@ app.post('/api/resell/listings', requireAuth, async (req: AuthRequest, res: Resp
     const listing = await createOrUpdateResellListing({
       userUid: req.user!.uid,
       sellerName: derivedName,
-      productId: parsed.data.productId,
+      productId: isCustom ? undefined : parsed.data.productId,
       resellPrice: parsed.data.resellPrice,
       note: parsed.data.note,
       isPublished: parsed.data.isPublished ?? true,
+      customProduct: isCustom
+        ? {
+            name: parsed.data.productName!,
+            category: parsed.data.category || 'Accessories',
+            basePrice: parsed.data.basePrice ?? Math.max(1, Math.round(parsed.data.resellPrice * 0.8)),
+            imageUrl: sanitizeResellImageUrl(parsed.data.productImage),
+            description: parsed.data.description || parsed.data.note,
+            stock: parsed.data.stock ?? 50,
+          }
+        : undefined,
     });
     res.status(201).json({ listing: toPublicResellListing(listing, req.user!.uid) });
   } catch (error) {
@@ -2614,10 +2651,10 @@ app.post('/api/chat', chatLimiter, async (req: Request, res: Response) => {
       '- Catalog: 10,000+ products across 9 categories (Electronics, Fashion, Home, Books, Accessories, Beauty, Sports, Toys, Grocery).',
       '- Payments: Razorpay Gateway (Cards/UPI/Netbanking with HMAC-SHA256 verification) and direct UPI QR Scanner (mitpatel24112007@okhdfcbank) with 12-digit UTR verification.',
       '- Coupons: KARTX10 (10% off above ₹1,000, max ₹750) and WELCOME20 (20% off above ₹2,000, max ₹1,200).',
-      '- Delivery, Fees & Tracking: ₹99 delivery fee on orders below ₹200, FREE delivery on orders ₹200 and above. Platform fee is ₹9 per order, plus 18% GST on taxable amount + platform fee. Live courier map tracking at /orders -> Track Order (Leaflet + OpenStreetMap + OSRM).',
+      '- Delivery, Fees & Tracking: ₹99 delivery fee on orders below ₹200, FREE delivery on orders ₹200 and above. Platform fee is ₹9 per order, plus GST 18% capped strictly between ₹15 and ₹50 per order. Live courier map tracking at /orders -> Track Order (Leaflet + OpenStreetMap + OSRM).',
       '- Returns & Warranty: 14-day hassle-free returns and 1-year warranty on hardware.',
       '- Loyalty & Referrals: 100 pts on signup, 2 pts per ₹100 spent, 150 pts per referral (redeem up to 25% of subtotal).',
-      `- Reseller Hub (/resell): Users can pick any product from the 10,000+ catalog, set their margin, publish to the live multi-account Marketplace (${publishedResell.length} published listing(s) active now), share WhatsApp links, and track profits.`,
+      `- Reseller Hub (/resell): Sellers can pick any product from the 10,000+ catalog OR upload their own custom product (name, photo, price), publish to the live multi-account Marketplace (${publishedResell.length} published listing(s) active now), share WhatsApp links, and track profits.`,
       `- Branches (/branches): 14 hubs across India — ${branchSnippet}.`,
       '- Support: Users can raise tickets or place recorded voice support calls at /help-center. Never reveal server secrets, database passwords, or API keys.',
       'Relevant catalog matches for this message:',

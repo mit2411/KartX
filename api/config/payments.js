@@ -3,6 +3,8 @@ import {
   FREE_DELIVERY_THRESHOLD,
   GIFT_WRAP_FEE,
   GST_RATE,
+  MAX_GST,
+  MIN_GST,
   PLATFORM_FEE,
   STORE_UPI_ID,
   getRazorpayCredentials,
@@ -27,5 +29,7 @@ export default async function handler(req, res) {
     deliveryFeeBelowThreshold: DELIVERY_FEE_UNDER_THRESHOLD,
     platformFee: PLATFORM_FEE,
     gstRate: GST_RATE,
+    minGst: MIN_GST,
+    maxGst: MAX_GST,
   });
 }

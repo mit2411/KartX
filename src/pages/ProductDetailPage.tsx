@@ -572,7 +572,7 @@ export function ProductDetailPage({ productId }: { productId: number }) {
                 </div>
               )}
               <p className="mt-1 text-xs text-[#6B7280] dark:text-[#94A3B8]">
-                FREE delivery on orders ₹200+ (₹99 below ₹200) · ₹9 platform fee · 18% GST at checkout
+                FREE delivery on orders ₹200+ (₹99 below ₹200) · ₹9 platform fee · GST ₹15–₹50 at checkout
               </p>
               {product.price >= 999 && (
                 <p className="mt-1.5 text-xs font-medium text-[#1E3A8A] dark:text-[#0EA5E9] inline-flex items-center gap-1.5">

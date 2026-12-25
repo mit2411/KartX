@@ -95,8 +95,8 @@ export function buildSmartCatalogReply(
         : '';
     return {
       reply: hi
-        ? `Kartx Reseller Hub (/resell) bilkul zero-investment hai:\n1. 10,000+ catalog se koi bhi product choose karein.\n2. Apna custom selling price / margin set karein.\n3. "Publish to Marketplace" ON karke publish karein — dusre accounts aur buyers turant dekh aur kharid sakte hain!\n4. WhatsApp share link se order lein aur profit track karein.${liveNote}`
-        : `Kartx Reseller Hub (/resell) requires zero investment:\n1. Pick any product from our 10,000+ catalog.\n2. Set your custom selling price and profit margin.\n3. Publish to Marketplace so other accounts and buyers can immediately browse & order it.\n4. Share WhatsApp links and track sales & earnings.${liveNote}`,
+        ? `Kartx Reseller Hub (/resell) bilkul zero-investment hai:\n1. 10,000+ catalog se product choose karein YA apna khud ka custom product (photo + price) upload karein.\n2. Apna selling price / profit margin set karein.\n3. "Publish to Marketplace" ON karke publish karein — dusre accounts turant dekh aur kharid sakte hain!\n4. WhatsApp share link se order lein aur profit track karein.${liveNote}`
+        : `Kartx Reseller Hub (/resell) lets sellers earn with zero hassle:\n1. Pick any product from our 10,000+ catalog OR upload your own custom product (name, photo, price).\n2. Set your selling price and profit margin.\n3. Publish to Marketplace so other accounts can immediately browse & order it.\n4. Share WhatsApp links and track sales & earnings.${liveNote}`,
       link: { label: 'Open Reseller Hub', path: '/resell' },
     };
   }
@@ -106,8 +106,8 @@ export function buildSmartCatalogReply(
     const gstPct = Math.round(GST_RATE * 100);
     return {
       reply: hi
-        ? `Kartx ke transparent pricing rules:\n• Delivery Fee: ₹${FREE_DELIVERY_THRESHOLD} se niche ₹${DELIVERY_FEE_UNDER_THRESHOLD}, ₹${FREE_DELIVERY_THRESHOLD} ya usse upar FREE!\n• Platform Fee: ₹${PLATFORM_FEE} flat per order.\n• GST: ${gstPct}% (taxable amount + platform fee par).\n• Gift Wrap (optional): ₹99. Cart aur Checkout me poora GST breakdown live dikhta hai.`
-        : `Here is Kartx's transparent fee breakdown:\n• Delivery Fee: ₹${DELIVERY_FEE_UNDER_THRESHOLD} on orders below ₹${FREE_DELIVERY_THRESHOLD}, FREE on ₹${FREE_DELIVERY_THRESHOLD}+!\n• Platform Fee: ₹${PLATFORM_FEE} flat per order.\n• GST: ${gstPct}% on (taxable amount + platform fee).\n• Optional Gift Wrap: ₹99. Full GST breakdown is shown live in Cart, Checkout, and PDF invoices.`,
+        ? `Kartx ke transparent pricing rules:\n• Delivery Fee: ₹${FREE_DELIVERY_THRESHOLD} se niche ₹${DELIVERY_FEE_UNDER_THRESHOLD}, ₹${FREE_DELIVERY_THRESHOLD} ya usse upar FREE!\n• Platform Fee: ₹${PLATFORM_FEE} flat per order.\n• GST: ${gstPct}% (minimum ₹15, maximum ₹50 per order).\n• Gift Wrap (optional): ₹99. Cart aur Checkout me poora breakdown live dikhta hai.`
+        : `Here is Kartx's transparent fee breakdown:\n• Delivery Fee: ₹${DELIVERY_FEE_UNDER_THRESHOLD} on orders below ₹${FREE_DELIVERY_THRESHOLD}, FREE on ₹${FREE_DELIVERY_THRESHOLD}+!\n• Platform Fee: ₹${PLATFORM_FEE} flat per order.\n• GST: ${gstPct}% capped strictly between ₹15 and ₹50 per order.\n• Optional Gift Wrap: ₹99. Full breakdown is shown live in Cart, Checkout, and PDF invoices.`,
       link: { label: 'View My Bag', path: '/cart' },
     };
   }

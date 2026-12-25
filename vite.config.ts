@@ -90,6 +90,57 @@ export default defineConfig(() => {
         '@': path.resolve(import.meta.dirname, '.'),
       },
     },
+    build: {
+      chunkSizeWarningLimit: 600,
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: 'vendor-react',
+                test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+                priority: 30,
+              },
+              {
+                name: 'vendor-firebase',
+                test: /node_modules[\\/](firebase|@firebase)[\\/]/,
+                priority: 25,
+              },
+              {
+                name: 'vendor-recharts',
+                test: /node_modules[\\/](recharts|d3-[^\\/]+|victory-vendor)[\\/]/,
+                priority: 25,
+              },
+              {
+                name: 'vendor-leaflet',
+                test: /node_modules[\\/]leaflet[\\/]/,
+                priority: 25,
+              },
+              {
+                name: 'vendor-motion',
+                test: /node_modules[\\/]framer-motion[\\/]/,
+                priority: 25,
+              },
+              {
+                name: 'vendor-jspdf',
+                test: /node_modules[\\/]jspdf[\\/]/,
+                priority: 26,
+              },
+              {
+                name: 'vendor-html2canvas',
+                test: /node_modules[\\/](html2canvas|canvg|dompurify)[\\/]/,
+                priority: 25,
+              },
+              {
+                name: 'vendor-icons',
+                test: /node_modules[\\/]lucide-react[\\/]/,
+                priority: 20,
+              },
+            ],
+          },
+        },
+      },
+    },
     server: {
       hmr: false as const,
       ws: false as const,

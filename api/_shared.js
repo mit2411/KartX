@@ -10,6 +10,8 @@ export const FREE_DELIVERY_THRESHOLD = 200;
 export const DELIVERY_FEE_UNDER_THRESHOLD = 99;
 export const PLATFORM_FEE = 9;
 export const GST_RATE = 0.18;
+export const MIN_GST = 15;
+export const MAX_GST = 50;
 
 const require = createRequire(import.meta.url);
 
@@ -209,7 +211,10 @@ export async function resolveOrderItemsAndTotals(userUid, body, sb) {
   const taxableSubtotal = Math.max(0, subtotal - discountAmount - loyaltyPointsUsed);
   const deliveryFee = subtotal > 0 && subtotal < FREE_DELIVERY_THRESHOLD ? DELIVERY_FEE_UNDER_THRESHOLD : 0;
   const platformFee = subtotal > 0 ? PLATFORM_FEE : 0;
-  const gstAmount = subtotal > 0 ? Math.round((taxableSubtotal + platformFee) * GST_RATE) : 0;
+  const gstAmount =
+    subtotal > 0
+      ? Math.min(MAX_GST, Math.max(MIN_GST, Math.round((taxableSubtotal + platformFee) * GST_RATE)))
+      : 0;
   const totalAmount = Math.max(1, taxableSubtotal + giftWrapFee + deliveryFee + platformFee + gstAmount);
 
   return {

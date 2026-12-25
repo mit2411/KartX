@@ -102,7 +102,7 @@ export function downloadOrderInvoicePdf(order: Order) {
   doc.text('Platform Fee:', 130, y);
   doc.text(`+ INR ${platformFee.toLocaleString('en-IN')}`, 172, y);
   y += 7;
-  doc.text('GST (18%):', 130, y);
+  doc.text('GST (INR 15-50):', 130, y);
   doc.text(`+ INR ${gstAmount.toLocaleString('en-IN')}`, 172, y);
   y += 7;
 

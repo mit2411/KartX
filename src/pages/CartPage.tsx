@@ -347,7 +347,7 @@ export function CartPage() {
               <span className="font-mono tabular-nums">+{formatMoney(pricing.platformFee, currency)}</span>
             </div>
             <div className="flex justify-between text-[#6B7280] dark:text-[#94A3B8]">
-              <span>GST (18%)</span>
+              <span>GST (₹15–₹50)</span>
               <span className="font-mono tabular-nums">+{formatMoney(pricing.gstAmount, currency)}</span>
             </div>
           </div>

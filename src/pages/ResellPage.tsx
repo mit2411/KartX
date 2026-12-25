@@ -5,7 +5,9 @@ import {
   Eye,
   EyeOff,
   Globe,
+  ImagePlus,
   IndianRupee,
+  PackagePlus,
   Plus,
   Search,
   Share2,
@@ -23,8 +25,8 @@ import { formatMoney } from '../lib/format.ts';
 import type { Product } from '../types.ts';
 
 interface ResellListing {
-  id: number;
-  productId: number;
+  id: number | string;
+  productId: number | string;
   productName: string;
   productImage: string;
   category: string;
@@ -37,11 +39,55 @@ interface ResellListing {
   sellerName: string;
   resellCode: string;
   isPublished: boolean;
+  isCustom?: boolean;
   isOwner: boolean;
   createdAt: string;
 }
 
+const SELLER_CATEGORIES = [
+  'Electronics',
+  'Fashion',
+  'Home',
+  'Accessories',
+  'Beauty',
+  'Sports',
+  'Books',
+  'Toys',
+  'Grocery',
+] as const;
+
+const DEFAULT_CUSTOM_IMAGE =
+  'https://images.unsplash.com/photo-1523275335684-37898b6baf30?auto=format&fit=crop&w=800&q=80';
+
+function compressImageToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read file.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid image file.'));
+      img.onload = () => {
+        const maxDim = 800;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(String(reader.result || ''));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', 0.78));
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 type ResellTab = 'marketplace' | 'publish' | 'mystore';
+type PublishMode = 'catalog' | 'custom';
 
 function getStorageKey(uid: string | undefined) {
   return uid ? `kartx-resell-listings:${uid}` : 'kartx-resell-listings:guest';
@@ -91,6 +137,15 @@ export function ResellPage() {
   const [searching, setSearching] = useState(false);
 
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [publishMode, setPublishMode] = useState<PublishMode>('catalog');
+  const [customName, setCustomName] = useState('');
+  const [customCategory, setCustomCategory] = useState<string>('Accessories');
+  const [customBasePrice, setCustomBasePrice] = useState<string>('300');
+  const [customStock, setCustomStock] = useState<string>('25');
+  const [customImageUrl, setCustomImageUrl] = useState<string>('');
+  const [customDescription, setCustomDescription] = useState<string>('');
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+
   const [marginPercent, setMarginPercent] = useState<number>(25);
   const [customPrice, setCustomPrice] = useState<string>('');
   const [monthlyUnits, setMonthlyUnits] = useState<number>(15);
@@ -210,11 +265,37 @@ export function ResellPage() {
     }
   };
 
-  const resellPriceNum = selectedProduct
-    ? Math.max(selectedProduct.price, Math.round(Number(customPrice) || selectedProduct.price))
-    : 0;
-  const profitPerUnit = selectedProduct ? resellPriceNum - selectedProduct.price : 0;
+  const effectiveBase =
+    publishMode === 'custom'
+      ? Math.max(1, Math.round(Number(customBasePrice) || 0))
+      : selectedProduct?.price ?? 0;
+
+  const resellPriceNum =
+    publishMode === 'custom'
+      ? Math.max(effectiveBase, Math.round(Number(customPrice) || effectiveBase))
+      : selectedProduct
+        ? Math.max(selectedProduct.price, Math.round(Number(customPrice) || selectedProduct.price))
+        : 0;
+  const profitPerUnit = effectiveBase > 0 ? Math.max(0, resellPriceNum - effectiveBase) : 0;
   const estMonthlyProfit = profitPerUnit * monthlyUnits;
+
+  const handleCustomPhotoUpload = async (file: File | undefined) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      showToast('Please select a JPG, PNG, or WebP image.', 'error');
+      return;
+    }
+    setUploadingPhoto(true);
+    try {
+      const dataUrl = await compressImageToDataUrl(file);
+      setCustomImageUrl(dataUrl);
+      showToast('Product photo attached!', 'success');
+    } catch {
+      showToast('Unable to process that photo. Try a smaller image.', 'error');
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
 
   const totals = useMemo(() => {
     return myListings.reduce(
@@ -234,7 +315,11 @@ export function ResellPage() {
   }, [marketplaceListings]);
 
   const handleSaveListing = async () => {
-    if (!selectedProduct) return;
+    if (publishMode === 'catalog' && !selectedProduct) return;
+    if (publishMode === 'custom' && customName.trim().length < 2) {
+      showToast('Please enter your product name.', 'error');
+      return;
+    }
     if (!firebaseUser) {
       showToast('Sign in to publish resell products so other accounts can view & buy them.', 'info');
       navigate('/login');
@@ -247,19 +332,37 @@ export function ResellPage() {
         firebaseUser.displayName?.trim() ||
         firebaseUser.email?.split('@')[0] ||
         'Kartx Reseller';
+      const payload =
+        publishMode === 'custom'
+          ? {
+              mode: 'custom',
+              productName: customName.trim(),
+              productImage: customImageUrl.trim() || DEFAULT_CUSTOM_IMAGE,
+              category: customCategory,
+              description: customDescription.trim() || note.trim() || undefined,
+              basePrice: Math.max(1, Math.round(Number(customBasePrice) || 100)),
+              stock: Math.max(1, Math.min(500, Math.round(Number(customStock) || 25))),
+              resellPrice: Math.max(1, resellPriceNum),
+              note: note.trim() || undefined,
+              isPublished: publishNow,
+              sellerName,
+            }
+          : {
+              mode: 'catalog',
+              productId: selectedProduct!.id,
+              productName: selectedProduct!.name,
+              productImage: selectedProduct!.imageUrl,
+              category: selectedProduct!.category,
+              basePrice: selectedProduct!.price,
+              resellPrice: resellPriceNum,
+              note: note.trim() || undefined,
+              isPublished: publishNow,
+              sellerName,
+            };
+
       const res = await authFetch('/api/resell/listings', {
         method: 'POST',
-        body: JSON.stringify({
-          productId: selectedProduct.id,
-          productName: selectedProduct.name,
-          productImage: selectedProduct.imageUrl,
-          category: selectedProduct.category,
-          basePrice: selectedProduct.price,
-          resellPrice: resellPriceNum,
-          note: note.trim() || undefined,
-          isPublished: publishNow,
-          sellerName,
-        }),
+        body: JSON.stringify(payload),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
@@ -269,10 +372,16 @@ export function ResellPage() {
       const data = await res.json();
       const saved = data.listing as ResellListing;
       setMyListings((prev) => {
-        const next = [saved, ...prev.filter((x) => x.productId !== saved.productId)];
+        const next = [saved, ...prev.filter((x) => x.id !== saved.id)];
         saveLocalListings(firebaseUser.uid, next);
         return next;
       });
+      if (publishMode === 'custom') {
+        setCustomName('');
+        setCustomDescription('');
+        setCustomImageUrl('');
+        setNote('');
+      }
       await loadMarketplace();
       showToast(
         saved.isPublished
@@ -334,15 +443,40 @@ export function ResellPage() {
 
   const handleBuyFromMarketplace = async (listing: ResellListing) => {
     try {
-      const prodRes = await fetch(`/api/products/${listing.productId}`);
-      const prodData = await prodRes.json();
-      if (!prodRes.ok || !prodData.product) {
-        showToast('Product is no longer available.', 'error');
-        return;
+      let productToAdd: Product | null = null;
+      const numericId = Number(listing.productId);
+      if (Number.isInteger(numericId) && numericId > 0) {
+        const prodRes = await fetch(`/api/products/${numericId}`).catch(() => null);
+        if (prodRes && prodRes.ok) {
+          const prodData = await prodRes.json().catch(() => ({}));
+          if (prodData.product) {
+            productToAdd = {
+              ...(prodData.product as Product),
+              price: listing.resellPrice,
+            };
+          }
+        }
       }
-      const added = await addToCart(prodData.product as Product, 1);
+      if (!productToAdd) {
+        productToAdd = {
+          id: Number.isInteger(numericId) && numericId > 0 ? numericId : Math.abs(Date.now() % 900000) + 100000,
+          slug: `resell-${String(listing.resellCode || listing.id).toLowerCase()}`,
+          name: listing.productName,
+          description: listing.note || `Sold by ${listing.sellerName} on Kartx Reseller Marketplace.`,
+          price: listing.resellPrice,
+          originalPrice: Math.round(listing.resellPrice * 1.2),
+          imageUrl: listing.productImage || DEFAULT_CUSTOM_IMAGE,
+          stock: 25,
+          category: listing.category || 'Accessories',
+          specs: `Seller Listing · ${listing.sellerName}`,
+          rating: 4.7,
+          reviewCount: 0,
+          isFeatured: false,
+          createdAt: listing.createdAt,
+        };
+      }
+      const added = await addToCart(productToAdd, 1);
       if (added) {
-        // Record cross-account order attribution on the published resell listing
         await fetch(`/api/resell/marketplace/${listing.id}/order`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -604,188 +738,345 @@ export function ResellPage() {
         </div>
       )}
 
-      {/* TAB 2: PUBLISH PRODUCT */}
+      {/* TAB 2: PUBLISH PRODUCT (CATALOG + CUSTOM SELLER PRODUCT) */}
       {activeTab === 'publish' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <div className="lg:col-span-7 kartx-card p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-display text-lg font-bold">1. Choose a Product to Publish</h2>
-              <span className="text-xs text-gray-500">{totalProductsCount.toLocaleString('en-IN')}+ items ready</span>
-            </div>
-            <div className="relative">
-              <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="search"
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-                placeholder="Search headphones, shirts, watches, skincare, honey..."
-                className="kartx-input w-full pl-9 pr-3 py-2.5 text-sm"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[420px] overflow-y-auto pr-1">
-              {searching ? (
-                <p className="text-xs text-gray-500 col-span-2 py-6 text-center">Searching catalog...</p>
-              ) : catalogResults.length === 0 ? (
-                <p className="text-xs text-gray-500 col-span-2 py-6 text-center">No matching products found.</p>
-              ) : (
-                catalogResults.map((p) => {
-                  const isSelected = selectedProduct?.id === p.id;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => selectProduct(p)}
-                      className={`p-3 rounded-xl border text-left flex items-center gap-3 cursor-pointer transition-all ${
-                        isSelected
-                          ? 'border-[#F97316] bg-orange-50/60 dark:bg-orange-950/20'
-                          : 'border-gray-200 dark:border-slate-800 hover:border-[#1E3A8A]'
-                      }`}
-                    >
-                      <div className="w-14 h-14 rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-800 shrink-0">
-                        <ProductMedia imageUrl={p.imageUrl} alt={p.name} />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-xs font-bold line-clamp-2">{p.name}</p>
-                        <p className="text-[11px] text-gray-500 mt-0.5">{p.category} · {p.rating}★</p>
-                        <p className="text-xs font-mono font-bold text-[#1E3A8A] dark:text-[#0EA5E9] mt-0.5">
-                          Base: {formatMoney(p.price, currency)}
-                        </p>
-                      </div>
-                    </button>
-                  );
-                })
-              )}
-            </div>
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-xl">
+            <button
+              type="button"
+              onClick={() => setPublishMode('catalog')}
+              className={`p-3 rounded-xl border text-left flex items-center gap-3 cursor-pointer transition-all ${
+                publishMode === 'catalog'
+                  ? 'border-[#1E3A8A] bg-blue-50/70 dark:bg-blue-950/30'
+                  : 'border-gray-200 dark:border-slate-800 bg-white dark:bg-slate-900'
+              }`}
+            >
+              <ShoppingBag className="w-5 h-5 text-[#1E3A8A] dark:text-[#0EA5E9] shrink-0" />
+              <div>
+                <p className="text-sm font-bold">From Available Catalog</p>
+                <p className="text-[11px] text-gray-500">Pick from {totalProductsCount.toLocaleString('en-IN')}+ ready items</p>
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPublishMode('custom');
+                if (!customPrice || Number(customPrice) < Number(customBasePrice)) {
+                  setCustomPrice(String(Math.round((Number(customBasePrice) || 300) * 1.25)));
+                }
+              }}
+              className={`p-3 rounded-xl border text-left flex items-center gap-3 cursor-pointer transition-all ${
+                publishMode === 'custom'
+                  ? 'border-[#F97316] bg-orange-50/70 dark:bg-orange-950/30'
+                  : 'border-gray-200 dark:border-slate-800 bg-white dark:bg-slate-900'
+              }`}
+            >
+              <PackagePlus className="w-5 h-5 text-[#F97316] shrink-0" />
+              <div>
+                <p className="text-sm font-bold">Add My Own Product</p>
+                <p className="text-[11px] text-gray-500">Upload your own item, photo &amp; price</p>
+              </div>
+            </button>
           </div>
 
-          <div className="lg:col-span-5 kartx-card p-6 space-y-5 lg:sticky lg:top-28">
-            <h2 className="font-display text-lg font-bold flex items-center gap-2">
-              <TrendingUp className="w-5 h-5 text-[#16A34A]" />
-              <span>2. Set Margin &amp; Publish</span>
-            </h2>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {publishMode === 'catalog' ? (
+              <div className="lg:col-span-7 kartx-card p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-display text-lg font-bold">1. Choose an Available Product</h2>
+                  <span className="text-xs text-gray-500">{totalProductsCount.toLocaleString('en-IN')}+ items ready</span>
+                </div>
+                <div className="relative">
+                  <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="search"
+                    value={searchText}
+                    onChange={(e) => setSearchText(e.target.value)}
+                    placeholder="Search headphones, shirts, watches, skincare, honey..."
+                    className="kartx-input w-full pl-9 pr-3 py-2.5 text-sm"
+                  />
+                </div>
 
-            {!selectedProduct ? (
-              <div className="py-12 text-center text-sm text-gray-500 border border-dashed border-gray-300 dark:border-slate-700 rounded-xl">
-                <ShoppingBag className="w-8 h-8 mx-auto text-gray-400 mb-2" />
-                Select any product on the left to calculate your profit &amp; publish it live for all accounts.
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[420px] overflow-y-auto pr-1">
+                  {searching ? (
+                    <p className="text-xs text-gray-500 col-span-2 py-6 text-center">Searching catalog...</p>
+                  ) : catalogResults.length === 0 ? (
+                    <p className="text-xs text-gray-500 col-span-2 py-6 text-center">No matching products found.</p>
+                  ) : (
+                    catalogResults.map((p) => {
+                      const isSelected = selectedProduct?.id === p.id;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => selectProduct(p)}
+                          className={`p-3 rounded-xl border text-left flex items-center gap-3 cursor-pointer transition-all ${
+                            isSelected
+                              ? 'border-[#F97316] bg-orange-50/60 dark:bg-orange-950/20'
+                              : 'border-gray-200 dark:border-slate-800 hover:border-[#1E3A8A]'
+                          }`}
+                        >
+                          <div className="w-14 h-14 rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-800 shrink-0">
+                            <ProductMedia imageUrl={p.imageUrl} alt={p.name} />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-bold line-clamp-2">{p.name}</p>
+                            <p className="text-[11px] text-gray-500 mt-0.5">{p.category} · {p.rating}★</p>
+                            <p className="text-xs font-mono font-bold text-[#1E3A8A] dark:text-[#0EA5E9] mt-0.5">
+                              Base: {formatMoney(p.price, currency)}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
               </div>
             ) : (
-              <>
-                <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70">
-                  <div className="w-14 h-14 rounded-lg overflow-hidden shrink-0">
-                    <ProductMedia imageUrl={selectedProduct.imageUrl} alt={selectedProduct.name} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-bold truncate">{selectedProduct.name}</p>
-                    <p className="text-xs text-gray-500">
-                      Base Price: <strong className="text-[#1E3A8A] dark:text-[#0EA5E9]">{formatMoney(selectedProduct.price, currency)}</strong>
-                    </p>
-                  </div>
+              <div className="lg:col-span-7 kartx-card p-5 space-y-4">
+                <div>
+                  <h2 className="font-display text-lg font-bold">1. Enter Your Own Product Details</h2>
+                  <p className="text-xs text-gray-500 mt-0.5">
+                    Your product will go live on Kartx Marketplace so all users can view, add to bag, and buy it.
+                  </p>
+                </div>
+
+                <label className="block space-y-1">
+                  <span className="text-xs font-semibold text-gray-600 dark:text-slate-300">Product Name *</span>
+                  <input
+                    type="text"
+                    value={customName}
+                    onChange={(e) => setCustomName(e.target.value)}
+                    placeholder="e.g. Handmade Leather Wallet / Designer Kurti / Wireless Earbuds"
+                    className="kartx-input w-full px-3 py-2.5 text-sm"
+                  />
+                </label>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <label className="block space-y-1">
+                    <span className="text-xs font-semibold text-gray-600 dark:text-slate-300">Category</span>
+                    <select
+                      value={customCategory}
+                      onChange={(e) => setCustomCategory(e.target.value)}
+                      className="kartx-input w-full px-3 py-2.5 text-sm"
+                    >
+                      {SELLER_CATEGORIES.map((cat) => (
+                        <option key={cat} value={cat}>{cat}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-xs font-semibold text-gray-600 dark:text-slate-300">Your Cost (₹)</span>
+                    <input
+                      type="number"
+                      min={1}
+                      value={customBasePrice}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCustomBasePrice(val);
+                        const num = Math.max(1, Number(val) || 0);
+                        setCustomPrice(String(Math.round(num * (1 + marginPercent / 100))));
+                      }}
+                      className="kartx-input w-full px-3 py-2.5 text-sm font-mono font-bold"
+                    />
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-xs font-semibold text-gray-600 dark:text-slate-300">Available Stock</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={500}
+                      value={customStock}
+                      onChange={(e) => setCustomStock(e.target.value)}
+                      className="kartx-input w-full px-3 py-2.5 text-sm font-mono"
+                    />
+                  </label>
                 </div>
 
                 <div className="space-y-2">
-                  <span className="text-xs font-semibold text-gray-600 dark:text-slate-300">Quick Margin Presets</span>
-                  <div className="grid grid-cols-4 gap-2">
-                    {[15, 25, 40, 60].map((pct) => (
-                      <button
-                        key={pct}
-                        type="button"
-                        onClick={() => applyMarginPercent(pct)}
-                        className={`py-2 rounded-lg text-xs font-bold border cursor-pointer ${
-                          marginPercent === pct
-                            ? 'bg-[#1E3A8A] text-white border-[#1E3A8A]'
-                            : 'border-gray-300 dark:border-slate-700 hover:border-[#F97316]'
-                        }`}
-                      >
-                        +{pct}%
-                      </button>
-                    ))}
+                  <span className="text-xs font-semibold text-gray-600 dark:text-slate-300">Product Photo (Upload or URL)</span>
+                  <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-center">
+                    <div className="w-20 h-20 rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-gray-200 dark:border-slate-700 shrink-0">
+                      <ProductMedia
+                        imageUrl={customImageUrl || DEFAULT_CUSTOM_IMAGE}
+                        alt={customName || 'Product preview'}
+                      />
+                    </div>
+                    <div className="flex-1 w-full space-y-2">
+                      <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold border border-[#1E3A8A] text-[#1E3A8A] dark:text-[#0EA5E9] dark:border-[#0EA5E9] hover:bg-blue-50 dark:hover:bg-blue-950/30 cursor-pointer">
+                        <ImagePlus className="w-4 h-4" />
+                        <span>{uploadingPhoto ? 'Compressing photo...' : 'Upload Photo from Phone / PC'}</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          className="hidden"
+                          onChange={(e) => void handleCustomPhotoUpload(e.target.files?.[0])}
+                        />
+                      </label>
+                      <input
+                        type="url"
+                        value={customImageUrl.startsWith('data:') ? '' : customImageUrl}
+                        onChange={(e) => setCustomImageUrl(e.target.value)}
+                        placeholder="Or paste an image URL (https://...)"
+                        className="kartx-input w-full px-3 py-2 text-xs"
+                      />
+                    </div>
                   </div>
                 </div>
 
                 <label className="block space-y-1">
-                  <span className="text-xs font-semibold text-gray-600 dark:text-slate-300">
-                    Customer Selling Price (₹)
-                  </span>
-                  <div className="relative">
-                    <IndianRupee className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <span className="text-xs font-semibold text-gray-600 dark:text-slate-300">Product Description</span>
+                  <textarea
+                    rows={3}
+                    value={customDescription}
+                    onChange={(e) => setCustomDescription(e.target.value)}
+                    placeholder="Material, size, warranty, color options, dispatch time..."
+                    className="kartx-input w-full px-3 py-2 text-sm resize-none"
+                  />
+                </label>
+              </div>
+            )}
+
+            <div className="lg:col-span-5 kartx-card p-6 space-y-5 lg:sticky lg:top-28">
+              <h2 className="font-display text-lg font-bold flex items-center gap-2">
+                <TrendingUp className="w-5 h-5 text-[#16A34A]" />
+                <span>2. Set Margin &amp; Publish</span>
+              </h2>
+
+              {publishMode === 'catalog' && !selectedProduct ? (
+                <div className="py-12 text-center text-sm text-gray-500 border border-dashed border-gray-300 dark:border-slate-700 rounded-xl">
+                  <ShoppingBag className="w-8 h-8 mx-auto text-gray-400 mb-2" />
+                  Select any product on the left — or switch to &ldquo;Add My Own Product&rdquo; to upload your own item.
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70">
+                    <div className="w-14 h-14 rounded-lg overflow-hidden shrink-0">
+                      <ProductMedia
+                        imageUrl={
+                          publishMode === 'custom'
+                            ? customImageUrl || DEFAULT_CUSTOM_IMAGE
+                            : selectedProduct!.imageUrl
+                        }
+                        alt={publishMode === 'custom' ? customName || 'Custom item' : selectedProduct!.name}
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-bold truncate">
+                        {publishMode === 'custom' ? customName || 'Your New Product' : selectedProduct!.name}
+                      </p>
+                      <p className="text-xs text-gray-500">
+                        Base Cost: <strong className="text-[#1E3A8A] dark:text-[#0EA5E9]">{formatMoney(effectiveBase, currency)}</strong>
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <span className="text-xs font-semibold text-gray-600 dark:text-slate-300">Quick Margin Presets</span>
+                    <div className="grid grid-cols-4 gap-2">
+                      {[15, 25, 40, 60].map((pct) => (
+                        <button
+                          key={pct}
+                          type="button"
+                          onClick={() => {
+                            setMarginPercent(pct);
+                            setCustomPrice(String(Math.round(effectiveBase * (1 + pct / 100))));
+                          }}
+                          className={`py-2 rounded-lg text-xs font-bold border cursor-pointer ${
+                            marginPercent === pct
+                              ? 'bg-[#1E3A8A] text-white border-[#1E3A8A]'
+                              : 'border-gray-300 dark:border-slate-700 hover:border-[#F97316]'
+                          }`}
+                        >
+                          +{pct}%
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <label className="block space-y-1">
+                    <span className="text-xs font-semibold text-gray-600 dark:text-slate-300">
+                      Customer Selling Price (₹)
+                    </span>
+                    <div className="relative">
+                      <IndianRupee className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="number"
+                        min={Math.max(1, effectiveBase)}
+                        value={customPrice}
+                        onChange={(e) => setCustomPrice(e.target.value)}
+                        className="kartx-input w-full pl-9 pr-3 py-2.5 text-sm font-mono font-bold"
+                      />
+                    </div>
+                  </label>
+
+                  <label className="block space-y-1">
+                    <span className="text-xs font-semibold text-gray-600 dark:text-slate-300">
+                      Pitch Note (shown on Marketplace &amp; WhatsApp)
+                    </span>
                     <input
-                      type="number"
-                      min={selectedProduct.price}
-                      value={customPrice}
-                      onChange={(e) => setCustomPrice(e.target.value)}
-                      className="kartx-input w-full pl-9 pr-3 py-2.5 text-sm font-mono font-bold"
+                      type="text"
+                      value={note}
+                      onChange={(e) => setNote(e.target.value)}
+                      placeholder="e.g. Limited stock! Fast dispatch & verified quality"
+                      className="kartx-input w-full px-3 py-2 text-xs"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between p-3 rounded-xl border border-gray-200 dark:border-slate-700 cursor-pointer">
+                    <div className="text-xs">
+                      <p className="font-bold text-[#1F2937] dark:text-white">Publish to Marketplace</p>
+                      <p className="text-gray-500">Visible &amp; buyable from all other accounts</p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={publishNow}
+                      onChange={(e) => setPublishNow(e.target.checked)}
+                      className="w-4 h-4 accent-[#16A34A]"
+                    />
+                  </label>
+
+                  <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 space-y-2">
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="text-emerald-900 dark:text-emerald-200 font-medium">Profit per unit</span>
+                      <span className="font-mono font-extrabold text-[#16A34A]">
+                        +{formatMoney(profitPerUnit, currency)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-xs text-emerald-800 dark:text-emerald-300">
+                      <span>Est. monthly ({monthlyUnits} sales)</span>
+                      <span className="font-mono font-bold">{formatMoney(estMonthlyProfit, currency)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1}
+                      max={100}
+                      value={monthlyUnits}
+                      onChange={(e) => setMonthlyUnits(Number(e.target.value))}
+                      className="w-full accent-[#16A34A]"
                     />
                   </div>
-                </label>
 
-                <label className="block space-y-1">
-                  <span className="text-xs font-semibold text-gray-600 dark:text-slate-300">
-                    Pitch Note (shown on Marketplace &amp; WhatsApp)
-                  </span>
-                  <input
-                    type="text"
-                    value={note}
-                    onChange={(e) => setNote(e.target.value)}
-                    placeholder="e.g. Limited stock! Fast dispatch & verified quality"
-                    className="kartx-input w-full px-3 py-2 text-xs"
-                  />
-                </label>
-
-                <label className="flex items-center justify-between p-3 rounded-xl border border-gray-200 dark:border-slate-700 cursor-pointer">
-                  <div className="text-xs">
-                    <p className="font-bold text-[#1F2937] dark:text-white">Publish to Marketplace</p>
-                    <p className="text-gray-500">Visible &amp; buyable from all other accounts</p>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={publishNow}
-                    onChange={(e) => setPublishNow(e.target.checked)}
-                    className="w-4 h-4 accent-[#16A34A]"
-                  />
-                </label>
-
-                <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 space-y-2">
-                  <div className="flex items-center justify-between text-sm">
-                    <span className="text-emerald-900 dark:text-emerald-200 font-medium">Profit per unit</span>
-                    <span className="font-mono font-extrabold text-[#16A34A]">
-                      +{formatMoney(profitPerUnit, currency)}
+                  <button
+                    type="button"
+                    disabled={saving || uploadingPhoto}
+                    onClick={() => void handleSaveListing()}
+                    className="kartx-btn-accent w-full py-3 text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                  >
+                    <Globe className="w-4 h-4" />
+                    <span>
+                      {saving
+                        ? 'Publishing...'
+                        : !firebaseUser
+                          ? 'Sign In to Publish'
+                          : publishNow
+                            ? 'Publish Live to Marketplace'
+                            : 'Save Draft'}
                     </span>
-                  </div>
-                  <div className="flex items-center justify-between text-xs text-emerald-800 dark:text-emerald-300">
-                    <span>Est. monthly ({monthlyUnits} sales)</span>
-                    <span className="font-mono font-bold">{formatMoney(estMonthlyProfit, currency)}</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={1}
-                    max={100}
-                    value={monthlyUnits}
-                    onChange={(e) => setMonthlyUnits(Number(e.target.value))}
-                    className="w-full accent-[#16A34A]"
-                  />
-                </div>
-
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => void handleSaveListing()}
-                  className="kartx-btn-accent w-full py-3 text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
-                >
-                  <Globe className="w-4 h-4" />
-                  <span>
-                    {saving
-                      ? 'Publishing...'
-                      : !firebaseUser
-                        ? 'Sign In to Publish'
-                        : publishNow
-                          ? 'Publish Live to Marketplace'
-                          : 'Save Draft'}
-                  </span>
-                </button>
-              </>
-            )}
+                  </button>
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}
