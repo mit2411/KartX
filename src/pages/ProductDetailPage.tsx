@@ -2,17 +2,22 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowLeftRight,
+  BadgePercent,
   Bell,
   Check,
   ChevronDown,
+  Coins,
   Copy,
   CreditCard,
   Heart,
   Layers,
   MapPin,
   Minus,
+  Package,
   Pencil,
   Plus,
+  Receipt,
+  RotateCcw,
   Share2,
   ShieldCheck,
   ShoppingCart,
@@ -31,7 +36,7 @@ import { findNearestBranch, type StoreBranch } from '../lib/branches.ts';
 import { useApp } from '../lib/context.tsx';
 import { authFetch } from '../lib/firebase.ts';
 import { formatMoney, formatShortDate } from '../lib/format.ts';
-import { calculateOrderPricing, getCouponRecommendation } from '../lib/pricing.ts';
+import { calculateOrderPricing, getCouponRecommendation, getProductGstInfo } from '../lib/pricing.ts';
 import { supabase } from '../lib/supabase.ts';
 import type { Product, ProductQuestion, Review } from '../types.ts';
 
@@ -115,6 +120,9 @@ export function ProductDetailPage({ productId }: { productId: number }) {
   const [priceWatches, setPriceWatches] = useState<PriceWatchEntry[]>(() => readPriceWatches());
   const [targetPriceInput, setTargetPriceInput] = useState('');
   const [linkCopied, setLinkCopied] = useState(false);
+  const [emiMonths, setEmiMonths] = useState<3 | 6 | 9 | 12>(6);
+  const [comboDisabledIds, setComboDisabledIds] = useState<number[]>([]);
+  const [comboBusy, setComboBusy] = useState(false);
 
   const activeWatch = useMemo(
     () => priceWatches.find((w) => w.productId === productId) ?? null,
@@ -492,7 +500,55 @@ export function ProductDetailPage({ productId }: { productId: number }) {
   const related = allProducts
     .filter((p) => p.category === product.category && p.id !== product.id)
     .slice(0, 3);
+  const comboPeers = useMemo(() => {
+    const picked: Product[] = [];
+    const seenCats = new Set<string>([product.category]);
+    for (const p of allProducts) {
+      if (p.id === product.id || p.stock <= 0) continue;
+      if (!seenCats.has(p.category) && p.rating >= 4.2) {
+        picked.push(p);
+        seenCats.add(p.category);
+        if (picked.length === 2) break;
+      }
+    }
+    if (picked.length < 2) {
+      for (const p of allProducts) {
+        if (p.id !== product.id && p.stock > 0 && !picked.some((x) => x.id === p.id)) {
+          picked.push(p);
+          if (picked.length === 2) break;
+        }
+      }
+    }
+    return picked;
+  }, [allProducts, product.id, product.category]);
+  const comboItems = [product, ...comboPeers.filter((p) => !comboDisabledIds.includes(p.id))];
+  const comboSubtotal = comboItems.reduce((sum, item) => sum + item.price, 0);
+  const comboMrp = comboItems.reduce((sum, item) => sum + (item.originalPrice ?? item.price), 0);
   const specs = product.specs ? product.specs.split('·').map((s) => s.trim()) : [];
+  const gstInfo = getProductGstInfo(product.category, product.price, product.name);
+  const estGstPerUnit = Math.round((product.price * gstInfo.rate) / 100);
+  const cgstUnit = Math.floor(estGstPerUnit / 2);
+  const sgstUnit = estGstPerUnit - cgstUnit;
+  const kartxCoins = Math.max(5, Math.floor(product.price / 100) * 2);
+
+  const ratingHistogram = useMemo(() => {
+    const counts: Record<number, number> = { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 };
+    if (reviews.length > 0) {
+      for (const r of reviews) {
+        const star = Math.min(5, Math.max(1, Math.round(r.rating)));
+        counts[star] += 1;
+      }
+      return { counts, total: reviews.length };
+    }
+    const baseTotal = Math.max(10, product.reviewCount || 40);
+    const highShare = Math.min(0.74, Math.max(0.45, product.rating / 6.2));
+    counts[5] = Math.round(baseTotal * highShare);
+    counts[4] = Math.round(baseTotal * 0.2);
+    counts[3] = Math.round(baseTotal * 0.08);
+    counts[2] = Math.round(baseTotal * 0.04);
+    counts[1] = Math.max(1, baseTotal - (counts[5] + counts[4] + counts[3] + counts[2]));
+    return { counts, total: counts[5] + counts[4] + counts[3] + counts[2] + counts[1] };
+  }, [reviews, product.reviewCount, product.rating]);
 
   return (
     <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-16">
@@ -572,14 +628,64 @@ export function ProductDetailPage({ productId }: { productId: number }) {
                 </div>
               )}
               <p className="mt-1 text-xs text-[#6B7280] dark:text-[#94A3B8]">
-                FREE delivery on orders ₹200+ (₹99 below ₹200) · ₹9 platform fee · GST ₹15–₹50 at checkout
+                FREE delivery on orders ₹200+ (₹99 below ₹200) · ₹9 platform fee · {gstInfo.label} (HSN {gstInfo.hsn})
               </p>
-              {product.price >= 999 && (
-                <p className="mt-1.5 text-xs font-medium text-[#1E3A8A] dark:text-[#0EA5E9] inline-flex items-center gap-1.5">
-                  <CreditCard className="w-3.5 h-3.5" />
-                  <span>EMI starts at {formatMoney(Math.round(product.price / 6), currency)}/month (6 months)</span>
+              <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[11px]">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-950/50 text-[#1E3A8A] dark:text-blue-300 font-bold">
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  <span>Kartx Assured</span>
+                </span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200 font-semibold">
+                  <Coins className="w-3.5 h-3.5 text-[#F97316]" />
+                  <span>Earn +{kartxCoins} Coins</span>
+                </span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-semibold">
+                  <Receipt className="w-3.5 h-3.5" />
+                  <span>GST {gstInfo.rate}% · HSN {gstInfo.hsn}</span>
+                </span>
+              </div>
+
+              {/* Bank Offers & Interactive No-Cost EMI Calculator */}
+              <div className="mt-4 p-3.5 rounded-xl bg-blue-50/70 dark:bg-blue-950/25 border border-blue-200/80 dark:border-blue-900/50 space-y-2.5">
+                <p className="text-xs font-bold text-[#1E3A8A] dark:text-blue-200 flex items-center gap-1.5">
+                  <BadgePercent className="w-4 h-4 text-[#F97316]" />
+                  <span>Available Bank &amp; UPI Offers</span>
                 </p>
-              )}
+                <ul className="space-y-1 text-[11px] text-[#1F2937] dark:text-slate-300">
+                  <li>• <strong>10% Instant Off</strong> on UPI orders above ₹1,000 via {currency} checkout</li>
+                  <li>• <strong>5% Cashback</strong> on Kartx Axis Bank Credit Card + Extra Coins</li>
+                  <li>• Use <strong className="font-mono">WELCOME20</strong> at checkout on ₹2,000+ orders</li>
+                </ul>
+                {product.price >= 500 && (
+                  <div className="pt-2 border-t border-blue-200/60 dark:border-blue-900/40 space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-[#1E3A8A] dark:text-blue-200 inline-flex items-center gap-1.5">
+                        <CreditCard className="w-3.5 h-3.5" />
+                        <span>No-Cost EMI Plan</span>
+                      </span>
+                      <span className="font-mono font-bold text-[#1E3A8A] dark:text-[#0EA5E9] tabular-nums">
+                        {formatMoney(Math.round(product.price / emiMonths), currency)}/mo
+                      </span>
+                    </div>
+                    <div className="flex gap-1.5">
+                      {([3, 6, 9, 12] as const).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setEmiMonths(m)}
+                          className={`flex-1 py-1 rounded text-[11px] font-semibold border cursor-pointer ${
+                            emiMonths === m
+                              ? 'bg-[#1E3A8A] text-white border-[#1E3A8A]'
+                              : 'bg-white dark:bg-slate-900 text-gray-600 dark:text-slate-300 border-gray-200 dark:border-slate-700'
+                          }`}
+                        >
+                          {m}M
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
 
             {product.stock > 0 ? (
@@ -589,6 +695,7 @@ export function ProductDetailPage({ productId }: { productId: number }) {
                   <div className="inline-flex items-center border border-[#E5E7EB] dark:border-[#334155] rounded-[10px] bg-[#F9FAFB] dark:bg-[#0F172A]">
                     <button
                       type="button"
+                      aria-label="Decrease quantity"
                       onClick={() => setQuantity((q) => Math.max(1, q - 1))}
                       className="p-2.5 hover:text-[#F97316] cursor-pointer transition-colors"
                     >
@@ -597,6 +704,7 @@ export function ProductDetailPage({ productId }: { productId: number }) {
                     <span className="px-4 text-sm font-bold tabular-nums">{quantity}</span>
                     <button
                       type="button"
+                      aria-label="Increase quantity"
                       onClick={() => setQuantity((q) => Math.min(product.stock, q + 1))}
                       className="p-2.5 hover:text-[#F97316] cursor-pointer transition-colors"
                     >
@@ -657,7 +765,7 @@ export function ProductDetailPage({ productId }: { productId: number }) {
                     />
                     <button
                       type="submit"
-                      className="kartx-btn-accent px-4 py-2 text-sm font-semibold whitespace-nowrap"
+                      className="kartx-btn-accent px-4 py-2 text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       Notify Me
                     </button>
@@ -737,6 +845,15 @@ export function ProductDetailPage({ productId }: { productId: number }) {
                       const tierPricing = calculateOrderPricing({
                         subtotal: tierSubtotal,
                         discountAmount: rec.best?.estimatedSavings ?? 0,
+                        items: [
+                          {
+                            productId: product.id,
+                            name: product.name,
+                            category: product.category,
+                            price: product.price,
+                            quantity: tier,
+                          },
+                        ],
                       });
                       const active = quantity === tier;
                       return (
@@ -816,7 +933,7 @@ export function ProductDetailPage({ productId }: { productId: number }) {
                     <button
                       type="button"
                       onClick={() => handleSavePriceWatch()}
-                      className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#F97316] text-white hover:bg-orange-600 cursor-pointer"
+                      className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#F97316] text-white hover:bg-orange-600 whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       Watch
                     </button>
@@ -844,7 +961,7 @@ export function ProductDetailPage({ productId }: { productId: number }) {
                 <button
                   type="button"
                   onClick={handleCheckPincode}
-                  className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#1E3A8A] text-white hover:bg-[#1E40AF] cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg text-xs font-bold bg-[#1E3A8A] text-white hover:bg-[#1E40AF] whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Check
                 </button>
@@ -881,20 +998,51 @@ export function ProductDetailPage({ productId }: { productId: number }) {
               </button>
             </div>
 
-            {/* Delivery Info Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+            {/* GST & Tax Transparency Card */}
+            <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-[#E5E7EB] dark:border-[#334155] space-y-2 text-xs">
+              <div className="flex items-center justify-between font-bold text-[#1F2937] dark:text-slate-100">
+                <span className="inline-flex items-center gap-1.5">
+                  <Receipt className="w-3.5 h-3.5 text-[#1E3A8A] dark:text-[#0EA5E9]" />
+                  <span>GST &amp; Tax Transparency</span>
+                </span>
+                <span className="font-mono text-[#1E3A8A] dark:text-[#0EA5E9]">HSN {gstInfo.hsn}</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-[11px] text-[#6B7280] dark:text-[#94A3B8]">
+                <p>GST Slab: <strong className="text-[#1F2937] dark:text-white">{gstInfo.rate}%</strong></p>
+                <p>Est. Tax/Unit: <strong className="font-mono text-[#1F2937] dark:text-white">{formatMoney(estGstPerUnit, currency)}</strong></p>
+                <p>CGST ({gstInfo.rate / 2}%): <strong className="font-mono">{formatMoney(cgstUnit, currency)}</strong></p>
+                <p>SGST ({gstInfo.rate / 2}%): <strong className="font-mono">{formatMoney(sgstUnit, currency)}</strong></p>
+              </div>
+            </div>
+
+            {/* Seller Assurance Strip (Flipkart-style) */}
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <div className="p-3 rounded-xl bg-[#F9FAFB] dark:bg-[#0F172A] border border-[#E5E7EB] dark:border-[#334155] flex items-start gap-2.5">
+                <RotateCcw className="w-4 h-4 text-[#F97316] shrink-0 mt-0.5" />
+                <div className="text-xs">
+                  <p className="font-semibold text-[#1F2937] dark:text-slate-100">7-Day Replacement</p>
+                  <p className="text-[#6B7280] dark:text-[#94A3B8]">Easy return &amp; pickup</p>
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-[#F9FAFB] dark:bg-[#0F172A] border border-[#E5E7EB] dark:border-[#334155] flex items-start gap-2.5">
+                <Package className="w-4 h-4 text-[#0EA5E9] shrink-0 mt-0.5" />
+                <div className="text-xs">
+                  <p className="font-semibold text-[#1F2937] dark:text-slate-100">Open-Box Delivery</p>
+                  <p className="text-[#6B7280] dark:text-[#94A3B8]">Verify seal on doorstep</p>
+                </div>
+              </div>
               <div className="p-3 rounded-xl bg-[#F9FAFB] dark:bg-[#0F172A] border border-[#E5E7EB] dark:border-[#334155] flex items-start gap-2.5">
                 <Truck className="w-4 h-4 text-[#1E3A8A] dark:text-[#0EA5E9] shrink-0 mt-0.5" />
                 <div className="text-xs">
                   <p className="font-semibold text-[#1F2937] dark:text-slate-100">Live Tracking</p>
-                  <p className="text-[#6B7280] dark:text-[#94A3B8]">OpenStreetMap route updates</p>
+                  <p className="text-[#6B7280] dark:text-[#94A3B8]">OpenStreetMap courier GPS</p>
                 </div>
               </div>
               <div className="p-3 rounded-xl bg-[#F9FAFB] dark:bg-[#0F172A] border border-[#E5E7EB] dark:border-[#334155] flex items-start gap-2.5">
                 <ShieldCheck className="w-4 h-4 text-[#16A34A] shrink-0 mt-0.5" />
                 <div className="text-xs">
                   <p className="font-semibold text-[#1F2937] dark:text-slate-100">1-Year Warranty</p>
-                  <p className="text-[#6B7280] dark:text-[#94A3B8]">Razorpay &amp; UPI verified</p>
+                  <p className="text-[#6B7280] dark:text-[#94A3B8]">GST Tax Invoice included</p>
                 </div>
               </div>
             </div>
@@ -973,6 +1121,109 @@ export function ProductDetailPage({ productId }: { productId: number }) {
         </div>
       </div>
 
+      {/* Frequently Bought Together Combo */}
+      {comboPeers.length > 0 && (
+        <section className="kartx-card p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-xl font-bold text-[#1F2937] dark:text-white">
+                Frequently Bought Together
+              </h2>
+              <p className="text-xs text-gray-500 dark:text-slate-400">
+                Bundle top-rated items to unlock free delivery &amp; higher coupon savings
+              </p>
+            </div>
+            <span className="px-2.5 py-1 rounded bg-emerald-50 dark:bg-emerald-950/40 text-[#16A34A] text-xs font-bold">
+              {comboItems.length} item(s) selected
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+            <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {[product, ...comboPeers].map((item, idx) => {
+                const isMain = idx === 0;
+                const checked = isMain || !comboDisabledIds.includes(item.id);
+                return (
+                  <div
+                    key={item.id}
+                    className={`p-3 rounded-xl border transition-colors ${
+                      checked
+                        ? 'border-[#1E3A8A]/40 bg-blue-50/40 dark:bg-blue-950/20'
+                        : 'border-gray-200 dark:border-slate-700 opacity-60'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2 mb-2">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500">
+                        {isMain ? 'This Item' : item.category}
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={isMain}
+                        onChange={() => {
+                          setComboDisabledIds((prev) =>
+                            prev.includes(item.id)
+                              ? prev.filter((id) => id !== item.id)
+                              : [...prev, item.id],
+                          );
+                        }}
+                        className="accent-[#1E3A8A] cursor-pointer"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/product/${item.id}`)}
+                      className="w-full aspect-[4/3] rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-800 block cursor-pointer"
+                    >
+                      <ProductMedia imageUrl={item.imageUrl} alt={item.name} />
+                    </button>
+                    <p className="mt-2 text-xs font-bold line-clamp-1">{item.name}</p>
+                    <p className="text-xs font-mono font-bold text-[#1E3A8A] dark:text-[#0EA5E9] mt-0.5">
+                      {formatMoney(item.price, currency)}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="lg:col-span-4 p-4 rounded-xl bg-gray-50 dark:bg-slate-800/70 border border-gray-200 dark:border-slate-700 space-y-3">
+              <div className="space-y-1 text-xs">
+                <div className="flex justify-between text-gray-500">
+                  <span>Combo Total ({comboItems.length} items)</span>
+                  <span className="font-mono font-bold text-base text-[#1F2937] dark:text-white">
+                    {formatMoney(comboSubtotal, currency)}
+                  </span>
+                </div>
+                {comboMrp > comboSubtotal && (
+                  <p className="text-[#16A34A] font-semibold">
+                    Total MRP Savings: {formatMoney(comboMrp - comboSubtotal, currency)}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                disabled={comboBusy || comboItems.length === 0}
+                onClick={async () => {
+                  setComboBusy(true);
+                  try {
+                    for (const item of comboItems) {
+                      await addToCart(item, 1);
+                    }
+                    showToast(`Added ${comboItems.length} combo items to Bag!`, 'success');
+                  } finally {
+                    setComboBusy(false);
+                  }
+                }}
+                className="kartx-btn-accent w-full py-2.5 px-4 text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <ShoppingCart className="w-4 h-4" />
+                <span>{comboBusy ? 'Adding Combo...' : `Add ${comboItems.length} Items to Bag`}</span>
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* Reviews & Product Q&A */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-10 border-t border-gray-200 dark:border-slate-800 pt-12">
         <section className="space-y-6">
@@ -990,6 +1241,40 @@ export function ProductDetailPage({ productId }: { productId: number }) {
                 New review synced live
               </motion.span>
             )}
+          </div>
+
+          {/* 5★–1★ Rating Distribution Histogram */}
+          <div className="p-4 rounded-2xl bg-gray-50 dark:bg-slate-900 border border-gray-200 dark:border-slate-800 flex flex-col sm:flex-row gap-5 items-center">
+            <div className="text-center sm:pr-5 sm:border-r border-gray-200 dark:border-slate-800 shrink-0">
+              <p className="font-display text-3xl font-extrabold text-[#1F2937] dark:text-white tabular-nums">
+                {liveAvgRating.toFixed(1)}★
+              </p>
+              <p className="text-xs text-gray-500 mt-0.5">
+                {ratingHistogram.total.toLocaleString('en-IN')} Ratings
+              </p>
+            </div>
+            <div className="flex-1 w-full space-y-1.5">
+              {[5, 4, 3, 2, 1].map((star) => {
+                const count = ratingHistogram.counts[star] ?? 0;
+                const pct = Math.round((count / Math.max(1, ratingHistogram.total)) * 100);
+                return (
+                  <div key={star} className="flex items-center gap-2 text-xs">
+                    <span className="w-7 font-semibold tabular-nums">{star}★</span>
+                    <div className="flex-1 h-2 rounded-full bg-gray-200 dark:bg-slate-800 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full ${
+                          star >= 4 ? 'bg-[#16A34A]' : star === 3 ? 'bg-amber-500' : 'bg-rose-500'
+                        }`}
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <span className="w-9 text-right text-[11px] font-mono text-gray-500 tabular-nums">
+                      {pct}%
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
           </div>
 
           {myExistingReview && editingReviewId !== myExistingReview.id ? (
@@ -1076,7 +1361,7 @@ export function ProductDetailPage({ productId }: { productId: number }) {
                                 </button>
                               ))}
                             </div>
-                            <button type="button" onClick={() => setEditingReviewId(null)} className="text-gray-400 hover:text-gray-700 cursor-pointer">
+                            <button type="button" aria-label="Close review editor" onClick={() => setEditingReviewId(null)} className="text-gray-400 hover:text-gray-700 cursor-pointer">
                               <X className="w-4 h-4" />
                             </button>
                           </div>

@@ -12,6 +12,10 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
 import { auth, authFetch } from './firebase.ts';
 import { supabase } from './supabase.ts';
+import {
+  TARGET_CATALOG_SIZE,
+  generateExtraCatalogProducts,
+} from '../db/catalog-generator.ts';
 import { SAMPLE_CATEGORIES, SAMPLE_PRODUCTS } from '../db/seed-data.ts';
 import type {
   AppNotification,
@@ -177,7 +181,7 @@ const INITIAL_CATEGORIES: Category[] = SAMPLE_CATEGORIES.map((c, idx) => ({
   description: c.description,
 }));
 
-const INITIAL_PRODUCTS: Product[] = SAMPLE_PRODUCTS.map((p, idx) => ({
+const INITIAL_SEEDED_PRODUCTS: Product[] = SAMPLE_PRODUCTS.map((p, idx) => ({
   id: idx + 1,
   slug: p.slug,
   name: p.name,
@@ -194,6 +198,50 @@ const INITIAL_PRODUCTS: Product[] = SAMPLE_PRODUCTS.map((p, idx) => ({
   createdAt: '2026-12-01T00:00:00.000Z',
 }));
 
+const INITIAL_EXTRA_PRODUCTS: Product[] = generateExtraCatalogProducts(
+  INITIAL_SEEDED_PRODUCTS.length,
+  TARGET_CATALOG_SIZE,
+).map((p) => ({
+  id: p.id,
+  slug: p.slug,
+  name: p.name,
+  description: p.description,
+  price: p.price,
+  originalPrice: p.originalPrice ?? null,
+  imageUrl: p.imageUrl,
+  stock: p.stock,
+  category: p.category,
+  specs: p.specs,
+  rating: p.rating,
+  reviewCount: p.reviewCount,
+  isFeatured: p.isFeatured,
+  createdAt: p.createdAt instanceof Date ? p.createdAt.toISOString() : '2026-12-01T00:00:00.000Z',
+}));
+
+const INITIAL_PRODUCTS: Product[] = [...INITIAL_SEEDED_PRODUCTS, ...INITIAL_EXTRA_PRODUCTS];
+
+function mergeCatalogProducts(liveRows: Product[]): Product[] {
+  if (!Array.isArray(liveRows) || liveRows.length === 0) return INITIAL_PRODUCTS;
+  const byId = new Map<number, Product>();
+  const bySlug = new Map<string, Product>();
+  for (const base of INITIAL_PRODUCTS) {
+    byId.set(base.id, base);
+    if (base.slug) bySlug.set(base.slug, base);
+  }
+  const extraLive: Product[] = [];
+  for (const item of liveRows) {
+    if (byId.has(item.id)) {
+      byId.set(item.id, item);
+    } else if (item.slug && bySlug.has(item.slug)) {
+      const existing = bySlug.get(item.slug)!;
+      byId.set(existing.id, { ...item, id: existing.id });
+    } else {
+      extraLive.push(item);
+    }
+  }
+  return [...extraLive, ...Array.from(byId.values())];
+}
+
 export function AppProvider({ children }: { children: ReactNode }) {
   const [locationStr, setLocationStr] = useState(
     () => window.location.pathname + window.location.search,
@@ -208,7 +256,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const [categories, setCategories] = useState<Category[]>(INITIAL_CATEGORIES);
   const [allProducts, setAllProducts] = useState<Product[]>(INITIAL_PRODUCTS);
-  const [totalProductsCount, setTotalProductsCount] = useState<number>(10000);
+  const [totalProductsCount, setTotalProductsCount] = useState<number>(INITIAL_PRODUCTS.length);
   const [productsLoading, setProductsLoading] = useState(false);
   const [cartItems, setCartItems] = useState<CartItem[]>(() => readLocalCart());
   const [cartTotal, setCartTotal] = useState(() => computeCartTotals(readLocalCart()).totalAmount);
@@ -314,9 +362,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
           supabase.from('categories').select('*').order('id', { ascending: true }),
         ]);
         if (!pErr && !cErr && sbProds && sbCats && sbProds.length > 0) {
-          setAllProducts(
-            sbProds.map((row: Record<string, unknown>) => ({
-              id: Number(row['id']),
+          const mappedLive: Product[] = sbProds.map((row: Record<string, unknown>, idx: number) => {
+            const rawId = Number(row['id']);
+            const safeId = Number.isFinite(rawId) && rawId > 0 ? rawId : 900000 + idx;
+            return {
+              id: safeId,
               slug: String(row['slug'] ?? ''),
               name: String(row['name'] ?? ''),
               description: String(row['description'] ?? ''),
@@ -335,34 +385,41 @@ export function AppProvider({ children }: { children: ReactNode }) {
               reviewCount: Number(row['review_count'] ?? 0),
               isFeatured: Boolean(row['is_featured']),
               createdAt: String(row['created_at'] ?? new Date().toISOString()),
-            })),
-          );
+            };
+          });
+          const merged = mergeCatalogProducts(mappedLive);
+          setAllProducts(merged);
+          setTotalProductsCount(merged.length);
           setCategories(
-            sbCats.map((row: Record<string, unknown>) => ({
-              id: Number(row['id']),
-              name: String(row['name'] ?? ''),
-              slug: String(row['slug'] ?? ''),
-              imageUrl: String(row['image_url'] ?? ''),
-              description: String(row['description'] ?? ''),
-            })),
+            sbCats.map((row: Record<string, unknown>, idx: number) => {
+              const rawCatId = Number(row['id']);
+              return {
+                id: Number.isFinite(rawCatId) && rawCatId > 0 ? rawCatId : idx + 1,
+                name: String(row['name'] ?? ''),
+                slug: String(row['slug'] ?? ''),
+                imageUrl: String(row['image_url'] ?? ''),
+                description: String(row['description'] ?? ''),
+              };
+            }),
           );
           return;
         }
       }
 
       const [pRes, cRes] = await Promise.all([
-        fetch('/api/products?limit=60'),
+        fetch('/api/products?limit=500'),
         fetch('/api/categories'),
       ]);
       if (pRes.ok) {
         const pData = await pRes.json();
         if (Array.isArray(pData.products) && pData.products.length > 0) {
-          setAllProducts(pData.products);
-        }
-        if (typeof pData.catalogTotal === 'number') {
-          setTotalProductsCount(pData.catalogTotal);
-        } else if (typeof pData.totalCount === 'number') {
-          setTotalProductsCount(pData.totalCount);
+          const merged = mergeCatalogProducts(pData.products as Product[]);
+          setAllProducts(merged);
+          setTotalProductsCount(
+            typeof pData.catalogTotal === 'number'
+              ? Math.max(merged.length, pData.catalogTotal)
+              : merged.length,
+          );
         }
       }
       if (cRes.ok) {
@@ -372,7 +429,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
       }
     } catch {
-      // Keep instant catalog visible on network errors
+      // Keep instant 480-item catalog visible on network errors
     } finally {
       setProductsLoading(false);
     }
@@ -892,27 +949,31 @@ export function AppProvider({ children }: { children: ReactNode }) {
             animate={{ opacity: 1, x: 0, scale: 1 }}
             exit={{ opacity: 0, x: 56, scale: 0.95 }}
             transition={{ type: 'spring', stiffness: 420, damping: 28 }}
-            className={`fixed top-20 right-4 sm:right-6 z-50 flex items-start gap-3 px-4 py-3.5 rounded-xl bg-white dark:bg-[#1E293B] text-[#1F2937] dark:text-[#F1F5F9] border border-[#E5E7EB] dark:border-[#334155] border-l-4 shadow-xl max-w-sm ${
-              toast.tone === 'error'
-                ? 'border-l-[#DC2626]'
-                : toast.tone === 'success'
-                  ? 'border-l-[#16A34A]'
-                  : 'border-l-[#0EA5E9]'
-            }`}
+            className="fixed top-20 right-4 sm:right-6 z-50 flex items-start gap-3 px-4 py-3.5 rounded-xl bg-white dark:bg-[#1E293B] text-[#1F2937] dark:text-[#F1F5F9] border border-[#E5E7EB] dark:border-[#334155] shadow-xl max-w-sm"
           >
-            {toast.tone === 'error' ? (
-              <AlertCircle className="w-5 h-5 text-[#DC2626] shrink-0 mt-0.5" />
-            ) : toast.tone === 'success' ? (
-              <CheckCircle2 className="w-5 h-5 text-[#16A34A] shrink-0 mt-0.5" />
-            ) : (
-              <Info className="w-5 h-5 text-[#0EA5E9] shrink-0 mt-0.5" />
-            )}
-            <p className="text-sm font-medium leading-snug flex-1">{toast.msg}</p>
+            <span
+              className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                toast.tone === 'error'
+                  ? 'bg-red-50 text-[#DC2626] dark:bg-red-950/50 dark:text-red-400'
+                  : toast.tone === 'success'
+                    ? 'bg-emerald-50 text-[#16A34A] dark:bg-emerald-950/50 dark:text-emerald-400'
+                    : 'bg-sky-50 text-[#0EA5E9] dark:bg-sky-950/50 dark:text-sky-400'
+              }`}
+            >
+              {toast.tone === 'error' ? (
+                <AlertCircle className="w-4 h-4" />
+              ) : toast.tone === 'success' ? (
+                <CheckCircle2 className="w-4 h-4" />
+              ) : (
+                <Info className="w-4 h-4" />
+              )}
+            </span>
+            <p className="text-sm font-medium leading-snug flex-1 pt-0.5">{toast.msg}</p>
             <button
               type="button"
               onClick={() => setToast(null)}
               aria-label="Dismiss notification"
-              className="p-0.5 text-[#6B7280] hover:text-[#1F2937] dark:hover:text-white cursor-pointer"
+              className="p-1 rounded-md text-[#6B7280] hover:text-[#1F2937] dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
             >
               <X className="w-4 h-4" />
             </button>

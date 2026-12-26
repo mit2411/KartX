@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { motion } from 'framer-motion';
-import { Award, Camera, CheckCircle2, Copy, LogOut, Mail, Shield, ShoppingBag, Trash2, Truck, Upload } from 'lucide-react';
+import { Award, Camera, CheckCircle2, Copy, Database, LogOut, Mail, Shield, ShoppingBag, Trash2, Truck, Upload } from 'lucide-react';
 import { Breadcrumbs } from '../components/Breadcrumbs.tsx';
 import { compressAvatarFile } from '../lib/avatar.ts';
 import { useApp } from '../lib/context.tsx';
@@ -440,13 +440,23 @@ export function LoginPage({ isLanding = false }: { isLanding?: boolean }) {
             </form>
 
             <div className="pt-4 border-t border-[#E5E7EB] dark:border-[#334155] space-y-2 text-center">
-              <button
-                type="button"
-                onClick={continueAsGuest}
-                className="kartx-btn-secondary w-full py-2.5 text-sm font-semibold"
-              >
-                Continue as Guest
-              </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={continueAsGuest}
+                  className="kartx-btn-secondary w-full py-2.5 text-sm font-semibold"
+                >
+                  Continue as Guest
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/portal')}
+                  className="kartx-btn-secondary w-full py-2.5 text-sm font-semibold inline-flex items-center justify-center gap-1.5 text-[#1E3A8A] dark:text-[#0EA5E9]"
+                >
+                  <Database className="w-4 h-4" />
+                  <span>Firebase Data Portal</span>
+                </button>
+              </div>
               <p className="text-[11px] text-[#6B7280] dark:text-[#94A3B8]">
                 Guest mode lets you browse Home, Shop, Product Details, About, FAQ, and Contact.
               </p>
@@ -748,6 +758,14 @@ export function ProfilePage() {
           </div>
 
           <div className="bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-800 rounded-2xl p-5 space-y-2 text-sm">
+            <button
+              type="button"
+              onClick={() => navigate('/portal')}
+              className="flex items-center gap-2 w-full text-left py-1.5 font-semibold text-[#1E3A8A] dark:text-[#0EA5E9] hover:underline cursor-pointer"
+            >
+              <Database className="w-4 h-4" />
+              <span>Open Firebase User Data Portal</span>
+            </button>
             <button type="button" onClick={() => navigate('/orders')} className="block w-full text-left py-1.5 hover:text-[#1E3A8A] cursor-pointer">My Orders</button>
             <button type="button" onClick={() => navigate('/wishlist')} className="block w-full text-left py-1.5 hover:text-[#1E3A8A] cursor-pointer">Wishlist</button>
             <button type="button" onClick={() => navigate('/addresses')} className="block w-full text-left py-1.5 hover:text-[#1E3A8A] cursor-pointer">Saved Addresses</button>

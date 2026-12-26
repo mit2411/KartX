@@ -187,9 +187,20 @@ interface AdminCallRow extends Omit<CallRecording, 'id' | 'ticketId'> {
   ticketId: EntityId | null;
 }
 
+interface AdminTableStat {
+  name: string;
+  label: string;
+  tab: string;
+  count: number;
+  ok: boolean;
+  error?: string | null;
+}
+
 interface AdminPayload {
   generatedAt?: string;
   source?: string;
+  supabaseHost?: string;
+  tableStats?: AdminTableStat[];
   summary: {
     totalRevenue: number;
     totalOrders: number;
@@ -731,6 +742,14 @@ export function AdminPage() {
   const [gateBusy, setGateBusy] = useState(false);
   const [gateError, setGateError] = useState<string | null>(null);
   const [gateLockSec, setGateLockSec] = useState(0);
+  const [supabaseConnected, setSupabaseConnected] = useState(false);
+  const [supabaseHost, setSupabaseHost] = useState('');
+  const [connectMode, setConnectMode] = useState(false);
+  const [sbUrlInput, setSbUrlInput] = useState('');
+  const [sbKeyInput, setSbKeyInput] = useState('');
+  const [sbDbPwInput, setSbDbPwInput] = useState('');
+  const [showSbKey, setShowSbKey] = useState(false);
+  const [seedingCatalog, setSeedingCatalog] = useState(false);
 
   useEffect(() => {
     if (gateLockSec <= 0) return;
@@ -763,6 +782,8 @@ export function AdminPage() {
           setGateMode('unlock');
           return;
         }
+        setSupabaseConnected(Boolean(status.supabaseConnected));
+        setSupabaseHost(String(status.supabaseHost ?? ''));
         const alreadySet = Boolean(status.envConfigured || status.claimed || status.hasCustomPassword);
         setGateMode(alreadySet ? 'unlock' : 'claim');
       })
@@ -812,9 +833,14 @@ export function AdminPage() {
           showToast(msg, 'error');
           return;
         }
+        if (payload.needsConnect) {
+          setConnectMode(true);
+          setGateError(payload.error ?? 'Connect your live Supabase Project below.');
+          return;
+        }
         if (payload.needsSetup) {
           setGateMode('claim');
-          setGateError('No database password set yet. Create your password below.');
+          setGateError('No database password set yet. Create your password or connect your live Supabase Project.');
           return;
         }
         if (res.status === 429 && typeof payload.retryAfterSec === 'number') {
@@ -837,11 +863,45 @@ export function AdminPage() {
       showToast(
         gateMode === 'claim'
           ? 'Database password saved and portal unlocked.'
-          : 'Database portal unlocked.',
+          : 'Supabase database console unlocked.',
         'success',
       );
     } catch {
       setGateError('Network error: Unable to reach server. Please check your connection and try again.');
+    } finally {
+      setGateBusy(false);
+    }
+  };
+
+  const handleConnectSupabaseSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setGateError(null);
+    setGateBusy(true);
+    try {
+      const res = await fetch('/api/admin/connect-supabase', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          supabaseUrl: sbUrlInput.trim(),
+          serviceKey: sbKeyInput.trim(),
+          dbPassword: sbDbPwInput,
+        }),
+      });
+      const payload = (await res.json().catch(() => ({}))) as Record<string, any>;
+      if (!res.ok || !payload.adminToken) {
+        const msg = payload.error ?? `Unable to connect to Supabase (HTTP ${res.status}).`;
+        setGateError(msg);
+        showToast(msg, 'error');
+        return;
+      }
+      setAdminToken(payload.adminToken);
+      setSbKeyInput('');
+      setSbDbPwInput('');
+      setConnectMode(false);
+      setGateError(null);
+      showToast(`Connected to live Supabase (${payload.supabaseHost || 'cloud'}).`, 'success');
+    } catch {
+      setGateError('Network error while connecting to Supabase.');
     } finally {
       setGateBusy(false);
     }
@@ -1014,22 +1074,73 @@ export function AdminPage() {
   // Lock screen gate
   if (!hasAccess) {
     return (
-      <div className="min-h-[70vh] flex items-center justify-center px-4 py-12">
-        <div className="w-full max-w-[440px] rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-7 sm:p-8 space-y-6">
+      <div className="min-h-[75vh] flex items-center justify-center px-4 py-12">
+        <div className="w-full max-w-[470px] rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-7 sm:p-8 space-y-5 shadow-lg">
           <div className="flex flex-col items-center text-center space-y-3">
-            <div className="w-12 h-12 rounded-xl bg-[#1E3A8A] text-white flex items-center justify-center">
-              {gateMode === 'claim' ? <Database className="w-6 h-6" /> : <Lock className="w-6 h-6" />}
+            <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-[#1E3A8A] to-emerald-600 text-white flex items-center justify-center shadow-md">
+              {connectMode ? <Globe className="w-6 h-6" /> : gateMode === 'claim' ? <Database className="w-6 h-6" /> : <Lock className="w-6 h-6" />}
             </div>
             <div>
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold mb-2 ${
+                  supabaseConnected
+                    ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                    : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                }`}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full ${supabaseConnected ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                <span>
+                  {supabaseConnected
+                    ? `Supabase Ready${supabaseHost ? ` · ${supabaseHost}` : ''}`
+                    : 'Supabase & Kartx Database'}
+                </span>
+              </span>
               <h1 className="font-display text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-                {gateMode === 'claim' ? 'Set Database Password' : 'Database Console'}
+                {connectMode
+                  ? 'Connect Live Supabase'
+                  : gateMode === 'claim'
+                    ? 'Set Database Password'
+                    : 'Supabase Database Console'}
               </h1>
-              <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-                {gateMode === 'claim'
-                  ? 'Create a password (min 6 characters) to protect the Kartx database console.'
-                  : 'Enter your database or admin password to access live tables and operations.'}
+              <p className="mt-1.5 text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
+                {connectMode
+                  ? 'Enter your Supabase Project URL and Service Role Key to open your live database tables directly.'
+                  : gateMode === 'claim'
+                    ? 'Create a console password (min 6 chars) or switch to Connect Live Supabase to open your cloud database.'
+                    : 'Enter your Supabase Database Password (or Admin Password) to view live Postgres tables & operations.'}
               </p>
             </div>
+          </div>
+
+          <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80 text-xs font-semibold">
+            <button
+              type="button"
+              onClick={() => {
+                setConnectMode(false);
+                setGateError(null);
+              }}
+              className={`py-2 rounded-lg transition-colors cursor-pointer ${
+                !connectMode
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+              }`}
+            >
+              DB Password
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setConnectMode(true);
+                setGateError(null);
+              }}
+              className={`py-2 rounded-lg transition-colors cursor-pointer ${
+                connectMode
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+              }`}
+            >
+              Connect Supabase
+            </button>
           </div>
 
           {gateLoading ? (
@@ -1037,6 +1148,70 @@ export function AdminPage() {
               <RefreshCw className="w-4 h-4 animate-spin text-[#1E3A8A] dark:text-sky-400" />
               <span>Checking console status...</span>
             </div>
+          ) : connectMode ? (
+            <form onSubmit={handleConnectSupabaseSubmit} className="space-y-3.5">
+              {gateError && (
+                <div className="px-3.5 py-2.5 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-xs text-red-700 dark:text-red-300 font-medium">
+                  {gateError}
+                </div>
+              )}
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Supabase Project URL
+                </label>
+                <input
+                  type="url"
+                  required
+                  value={sbUrlInput}
+                  onChange={(e) => setSbUrlInput(e.target.value)}
+                  placeholder="https://xyzcompany.supabase.co"
+                  className="w-full h-10 px-3 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:border-[#1E3A8A]"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Service Role Key (Secret)
+                </label>
+                <div className="relative">
+                  <input
+                    type={showSbKey ? 'text' : 'password'}
+                    required
+                    value={sbKeyInput}
+                    onChange={(e) => setSbKeyInput(e.target.value)}
+                    placeholder="eyJhbGciOiJIUzI1NiIs... (from Project Settings -> API)"
+                    className="w-full h-10 pl-3 pr-10 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:border-[#1E3A8A]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowSbKey((s) => !s)}
+                    aria-label={showSbKey ? 'Hide key' : 'Show key'}
+                    className="p-1.5 absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                  >
+                    {showSbKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Postgres Database Password (optional check)
+                </label>
+                <input
+                  type="password"
+                  value={sbDbPwInput}
+                  onChange={(e) => setSbDbPwInput(e.target.value)}
+                  placeholder="Your Supabase DB password"
+                  className="w-full h-10 px-3 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:border-[#1E3A8A]"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={gateBusy}
+                className="w-full h-10 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 transition-colors"
+              >
+                <Database className="w-4 h-4" />
+                <span>{gateBusy ? 'Connecting to Supabase...' : 'Open Live Supabase DB'}</span>
+              </button>
+            </form>
           ) : (
             <form onSubmit={handleGateSubmit} className="space-y-4">
               {gateError && (
@@ -1047,7 +1222,7 @@ export function AdminPage() {
 
               <div className="space-y-1.5">
                 <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  {gateMode === 'claim' ? 'New Password' : 'Password'}
+                  {gateMode === 'claim' ? 'New Console Password' : 'Supabase DB / Admin Password'}
                 </label>
                 <div className="relative">
                   <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -1064,7 +1239,7 @@ export function AdminPage() {
                         ? `Locked for ${gateLockSec}s...`
                         : gateMode === 'claim'
                           ? 'Choose password (min 6 chars)'
-                          : 'Enter database password'
+                          : 'Enter Supabase database password'
                     }
                     className="w-full h-10 pl-9 pr-10 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:border-[#1E3A8A] dark:focus:border-sky-400 disabled:opacity-60"
                   />
@@ -1092,7 +1267,7 @@ export function AdminPage() {
                       ? 'Verifying...'
                       : gateMode === 'claim'
                         ? 'Save Password & Unlock'
-                        : 'Unlock Console'}
+                        : 'Unlock Supabase Console'}
                 </span>
               </button>
             </form>
@@ -1109,7 +1284,7 @@ export function AdminPage() {
             </button>
             <span className="inline-flex items-center gap-1.5">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-              <span>Protected</span>
+              <span>Server-Verified Session</span>
             </span>
           </div>
         </div>
@@ -1221,6 +1396,24 @@ export function AdminPage() {
       setData(null);
       setAutoRefresh(false);
       showToast('Database console locked.', 'info');
+    }
+  };
+
+  const handleSeedCatalog = async () => {
+    setSeedingCatalog(true);
+    try {
+      const res = await adminFetch('/api/admin/seed-catalog', { method: 'POST' });
+      const payload = (await res.json().catch(() => ({}))) as { message?: string; error?: string };
+      if (!res.ok) {
+        showToast(payload.error ?? 'Could not sync 480 products.', 'error');
+        return;
+      }
+      showToast(payload.message ?? '480 catalog products synced!', 'success');
+      await Promise.all([load({ silent: true }), refreshProducts()]);
+    } catch {
+      showToast('Network error while syncing catalog.', 'error');
+    } finally {
+      setSeedingCatalog(false);
     }
   };
 
@@ -1516,12 +1709,18 @@ export function AdminPage() {
       {/* Top Console Header */}
       <header className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-5 border-b border-slate-200 dark:border-slate-800">
         <div className="min-w-0">
-          <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
             <Database className="w-3.5 h-3.5 shrink-0 text-[#1E3A8A] dark:text-sky-400" />
             <span className="font-semibold uppercase tracking-wider text-[11px]">
               Database Console
             </span>
-            {data?.source && (
+            {data?.source === 'supabase' && (
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                <span>LIVE SUPABASE{data.supabaseHost ? ` · ${data.supabaseHost}` : ''}</span>
+              </span>
+            )}
+            {data?.source && data.source !== 'supabase' && (
               <>
                 <span aria-hidden="true">·</span>
                 <span className="capitalize font-mono text-[11px]">{data.source}</span>
@@ -1545,6 +1744,16 @@ export function AdminPage() {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => void handleSeedCatalog()}
+            disabled={seedingCatalog || loading}
+            className="h-9 px-3 rounded-lg border border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-950/70 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60 transition-colors"
+          >
+            <Database className={`w-3.5 h-3.5 shrink-0 ${seedingCatalog ? 'animate-pulse' : ''}`} />
+            <span>{seedingCatalog ? 'Syncing 480...' : 'Sync 480 Products'}</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setAutoRefresh((v) => !v)}
@@ -1900,6 +2109,53 @@ export function AdminPage() {
                       </div>
                     </div>
                   </div>
+
+                  {/* 19-Table Supabase Schema Inspector */}
+                  {Array.isArray(data.tableStats) && data.tableStats.length > 0 && (
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                            Supabase Schema Inspector ({data.tableStats.length} Tables)
+                          </h2>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Click any table below to inspect live rows, export CSV, or run updates.
+                          </p>
+                        </div>
+                        <span className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400 font-semibold">
+                          {data.tableStats.filter((t) => t.ok).length}/{data.tableStats.length} Online
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+                        {data.tableStats.map((tbl) => (
+                          <button
+                            key={tbl.name}
+                            type="button"
+                            onClick={() => setTab(tbl.tab as TabKey)}
+                            className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-[#1E3A8A] dark:hover:border-sky-400 bg-slate-50/70 dark:bg-slate-950/60 text-left transition-colors cursor-pointer group"
+                          >
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="font-mono text-[11px] font-bold text-slate-700 dark:text-slate-200 truncate group-hover:text-[#1E3A8A] dark:group-hover:text-sky-400">
+                                {tbl.name}
+                              </span>
+                              <span
+                                className={`w-2 h-2 rounded-full shrink-0 ${
+                                  tbl.ok ? 'bg-emerald-500' : 'bg-amber-500'
+                                }`}
+                                title={tbl.error || 'Online'}
+                              />
+                            </div>
+                            <p className="mt-1 font-mono text-lg font-extrabold text-slate-900 dark:text-white tabular-nums">
+                              {tbl.count.toLocaleString('en-IN')}
+                            </p>
+                            <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                              {tbl.ok ? tbl.label : 'Schema missing'}
+                            </p>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Quick Recent Orders */}
                   <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">

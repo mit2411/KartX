@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { ArrowRight, Database, Mail, Menu, Moon, Sun } from 'lucide-react';
+import { ArrowRight, Database, Mail, MapPin, Moon, ShoppingBag, Sun, UserCheck } from 'lucide-react';
 import { useApp } from '../lib/context.tsx';
 import { PWAInstallButton } from '../lib/pwa.tsx';
 import type { CurrencyCode } from '../types.ts';
@@ -31,8 +31,8 @@ export function Footer({
     setNewsletterEmail('');
   };
 
-  const openDeveloperPrompt = () => {
-    onNavigate('/admin');
+  const openDatabaseConsole = () => {
+    onNavigate('/database');
   };
 
   return (
@@ -78,9 +78,14 @@ export function Footer({
               <button
                 type="button"
                 onClick={() => onNavigate('/')}
-                className="font-display text-2xl font-extrabold tracking-tight text-[#1E3A8A] dark:text-white cursor-pointer"
+                className="inline-flex items-center gap-2 font-display text-2xl font-extrabold tracking-tight text-[#1E3A8A] dark:text-white cursor-pointer"
               >
-                Kart<span className="text-[#F97316]">x</span>
+                <span className="w-8 h-8 rounded-[9px] bg-gradient-to-br from-[#F97316] to-amber-500 flex items-center justify-center shadow-sm shadow-orange-500/25">
+                  <ShoppingBag className="w-4 h-4 text-white" />
+                </span>
+                <span>
+                  Kart<span className="text-[#F97316]">x</span>
+                </span>
               </button>
               <p className="text-sm text-[#6B7280] dark:text-[#94A3B8] leading-relaxed">
                 Shop Smart. Live Better. Curated everyday essentials with live order tracking and
@@ -212,24 +217,34 @@ export function Footer({
             </div>
           </div>
 
-          {/* Database Portal button on the left side */}
-          <div className="pt-4 mt-4 border-t border-[#E5E7EB]/60 dark:border-[#334155]/60 flex items-center justify-start gap-2">
+          {/* Bottom utility links */}
+          <div className="pt-4 mt-4 border-t border-[#E5E7EB]/60 dark:border-[#334155]/60 flex flex-wrap items-center justify-start gap-2.5">
             <button
               type="button"
-              onClick={openDeveloperPrompt}
-              aria-label="Open Database Portal"
-              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-[10px] border border-[#E5E7EB] dark:border-[#334155] text-xs font-semibold text-[#6B7280] dark:text-[#94A3B8] hover:text-[#1E3A8A] dark:hover:text-[#0EA5E9] hover:border-[#1E3A8A]/40 dark:hover:border-[#0EA5E9]/40 bg-white/70 dark:bg-slate-900/60 transition-all cursor-pointer"
+              onClick={openDatabaseConsole}
+              aria-label="Open Supabase Database Console"
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-[10px] border border-[#E5E7EB] dark:border-[#334155] text-xs font-semibold text-[#6B7280] dark:text-[#94A3B8] hover:text-[#1E3A8A] dark:hover:text-[#0EA5E9] hover:border-[#1E3A8A]/40 dark:hover:border-[#0EA5E9]/40 bg-white/70 dark:bg-slate-900/60 transition-all cursor-pointer whitespace-nowrap"
             >
-              <Database className="w-3.5 h-3.5" />
-              <span>Database</span>
+              <Database className="w-3.5 h-3.5 text-[#16A34A] shrink-0" />
+              <span>Supabase Database</span>
             </button>
             <button
               type="button"
-              onClick={openDeveloperPrompt}
-              aria-label="Open private portal"
-              className="p-1.5 rounded-md opacity-30 hover:opacity-80 text-[#6B7280] dark:text-[#94A3B8] hover:text-[#1E3A8A] dark:hover:text-[#0EA5E9] transition-opacity cursor-pointer"
+              onClick={() => onNavigate('/portal')}
+              aria-label="Open Firebase User Portal"
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-[10px] border border-[#E5E7EB] dark:border-[#334155] text-xs font-semibold text-[#6B7280] dark:text-[#94A3B8] hover:text-[#1E3A8A] dark:hover:text-[#0EA5E9] hover:border-[#1E3A8A]/40 dark:hover:border-[#0EA5E9]/40 bg-white/70 dark:bg-slate-900/60 transition-all cursor-pointer whitespace-nowrap"
             >
-              <Menu className="w-4 h-4" />
+              <UserCheck className="w-3.5 h-3.5 text-indigo-600 dark:text-sky-400 shrink-0" />
+              <span>Firebase User Portal</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('/branches')}
+              aria-label="View 14 Store Branches across India"
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-[10px] border border-[#E5E7EB] dark:border-[#334155] text-xs font-semibold text-[#6B7280] dark:text-[#94A3B8] hover:text-[#1E3A8A] dark:hover:text-[#0EA5E9] hover:border-[#1E3A8A]/40 dark:hover:border-[#0EA5E9]/40 bg-white/70 dark:bg-slate-900/60 transition-all cursor-pointer whitespace-nowrap"
+            >
+              <MapPin className="w-3.5 h-3.5 text-[#F97316] shrink-0" />
+              <span>14 Store Branches</span>
             </button>
           </div>
         </div>

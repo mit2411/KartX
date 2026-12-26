@@ -59,6 +59,7 @@ export interface ShippingAddress {
   city: string;
   state: string;
   pincode: string;
+  gstin?: string | null;
   lat?: number | null;
   lng?: number | null;
 }

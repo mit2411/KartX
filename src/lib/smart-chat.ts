@@ -61,9 +61,9 @@ export function buildSmartCatalogReply(
   if (/^(hi|hello|hey|namaste|namaskar|hii+|helo|good\s*(morning|afternoon|evening))\b[!.\s]*$/i.test(lower)) {
     return {
       reply: hi
-        ? 'Namaste! Main Kartx Smart Assistant hoon. Aap mujhse 10,000+ products, delivery/GST charges, coupons, order tracking, reseller marketplace, ya nearest branch ke baare me kuch bhi puch sakte hain!'
-        : 'Hello! I am Kartx Smart Assistant. Ask me about our 10,000+ products, delivery/GST fees, active coupons, live order tracking, reseller marketplace, or nearest store branch!',
-      link: { label: 'Browse 10,000+ Products', path: '/shop' },
+        ? 'Namaste! Main Kartx Smart Assistant hoon. Aap mujhse 480+ products, realistic GST slabs (0%–28%), delivery charges, coupons, Firebase User Portal, order tracking, ya reseller marketplace ke baare me kuch bhi puch sakte hain!'
+        : 'Hello! I am Kartx Smart Assistant. Ask me about our 480+ products, realistic GST slabs (0%–28%), delivery fees, coupons, Firebase User Portal, live tracking, or reseller marketplace!',
+      link: { label: 'Browse 480+ Products', path: '/shop' },
     };
   }
 
@@ -95,19 +95,18 @@ export function buildSmartCatalogReply(
         : '';
     return {
       reply: hi
-        ? `Kartx Reseller Hub (/resell) bilkul zero-investment hai:\n1. 10,000+ catalog se product choose karein YA apna khud ka custom product (photo + price) upload karein.\n2. Apna selling price / profit margin set karein.\n3. "Publish to Marketplace" ON karke publish karein — dusre accounts turant dekh aur kharid sakte hain!\n4. WhatsApp share link se order lein aur profit track karein.${liveNote}`
-        : `Kartx Reseller Hub (/resell) lets sellers earn with zero hassle:\n1. Pick any product from our 10,000+ catalog OR upload your own custom product (name, photo, price).\n2. Set your selling price and profit margin.\n3. Publish to Marketplace so other accounts can immediately browse & order it.\n4. Share WhatsApp links and track sales & earnings.${liveNote}`,
+        ? `Kartx Reseller Hub (/resell) bilkul zero-investment hai:\n1. 480+ catalog se product choose karein YA apna khud ka custom product (photo + price) upload karein.\n2. Apna selling price / profit margin set karein.\n3. "Publish to Marketplace" ON karke publish karein — dusre accounts turant dekh aur kharid sakte hain!\n4. WhatsApp share link se order lein aur profit track karein.${liveNote}`
+        : `Kartx Reseller Hub (/resell) lets sellers earn with zero hassle:\n1. Pick any product from our 480+ catalog OR upload your own custom product (name, photo, price).\n2. Set your selling price and profit margin.\n3. Publish to Marketplace so other accounts can immediately browse & order it.\n4. Share WhatsApp links and track sales & earnings.${liveNote}`,
       link: { label: 'Open Reseller Hub', path: '/resell' },
     };
   }
 
   // 4. Delivery Fee, Platform Fee, GST, Shipping
   if (/\b(delivery|shipping|fee|fees|charge|charges|gst|tax|platform|free\s*delivery|200|99)\b/i.test(lower)) {
-    const gstPct = Math.round(GST_RATE * 100);
     return {
       reply: hi
-        ? `Kartx ke transparent pricing rules:\n• Delivery Fee: ₹${FREE_DELIVERY_THRESHOLD} se niche ₹${DELIVERY_FEE_UNDER_THRESHOLD}, ₹${FREE_DELIVERY_THRESHOLD} ya usse upar FREE!\n• Platform Fee: ₹${PLATFORM_FEE} flat per order.\n• GST: ${gstPct}% (minimum ₹15, maximum ₹50 per order).\n• Gift Wrap (optional): ₹99. Cart aur Checkout me poora breakdown live dikhta hai.`
-        : `Here is Kartx's transparent fee breakdown:\n• Delivery Fee: ₹${DELIVERY_FEE_UNDER_THRESHOLD} on orders below ₹${FREE_DELIVERY_THRESHOLD}, FREE on ₹${FREE_DELIVERY_THRESHOLD}+!\n• Platform Fee: ₹${PLATFORM_FEE} flat per order.\n• GST: ${gstPct}% capped strictly between ₹15 and ₹50 per order.\n• Optional Gift Wrap: ₹99. Full breakdown is shown live in Cart, Checkout, and PDF invoices.`,
+        ? `Kartx ke realistic Indian GST aur delivery rules:\n• Delivery Fee: ₹${FREE_DELIVERY_THRESHOLD} se niche ₹${DELIVERY_FEE_UNDER_THRESHOLD}, ₹${FREE_DELIVERY_THRESHOLD}+ par FREE!\n• Platform Fee: ₹${PLATFORM_FEE} flat.\n• Product-wise GST Slabs:\n  - Books: 0% GST\n  - Grocery & Apparel ≤ ₹1,000: 5% GST\n  - Sports, Toys, Fashion > ₹1,000 & Basic Home: 12% GST\n  - Electronics, Appliances & Accessories: 18% GST\n  - Luxury Beauty & Perfumes: 28% GST\nBag & Checkout me item-wise CGST/SGST aur HSN breakdown live dikhta hai.`
+        : `Here is Kartx's transparent tax & fee breakdown:\n• Delivery: ₹${DELIVERY_FEE_UNDER_THRESHOLD} below ₹${FREE_DELIVERY_THRESHOLD}, FREE on ₹${FREE_DELIVERY_THRESHOLD}+!\n• Platform Fee: ₹${PLATFORM_FEE} flat.\n• Realistic Product-Wise GST Slabs:\n  - Books: 0% Exempt\n  - Grocery & Apparel ≤ ₹1,000: 5%\n  - Sports, Toys, Fashion > ₹1,000 & Home Essentials: 12%\n  - Electronics, Appliances & Carry: 18%\n  - Perfumes & Luxury Beauty: 28%\nFull HSN & CGST/SGST split appears live in Bag, Checkout, and PDF invoices.`,
       link: { label: 'View My Bag', path: '/cart' },
     };
   }
@@ -136,8 +135,8 @@ export function buildSmartCatalogReply(
   if (/\b(track|tracking|order|orders|status|courier|map|invoice|bill|pdf|where\s+is)\b/i.test(lower)) {
     return {
       reply: hi
-        ? `Apna order live map par track karne ke liye My Orders kholein aur "Track Live" par click karein — real-time courier location aur ETA dikhega. Wahin se GST PDF Tax Invoice bhi download kar sakte hain!`
-        : `To track your order on a live map, open My Orders and click "Track Live" for real-time courier route updates and ETA. You can also download your GST PDF Tax Invoice from any order.`,
+        ? `Apna order live map par track karne ke liye My Orders kholein aur "Track Live" par click karein — real-time courier location aur ETA dikhega. Wahin se HSN-itemized GST PDF Tax Invoice bhi download kar sakte hain!`
+        : `To track your order on a live map, open My Orders and click "Track Live" for real-time courier route updates and ETA. You can also download your HSN-itemized GST PDF Tax Invoice from any order.`,
       link: { label: 'Open My Orders', path: '/orders' },
     };
   }
@@ -162,13 +161,21 @@ export function buildSmartCatalogReply(
     };
   }
 
-  // 10. Database / Admin Portal help (never leak secrets)
-  if (/\b(admin|database|portal|password|unlock)\b/i.test(lower)) {
+  // 10. Firebase User Portal & Admin Database Portal
+  if (/\b(firebase|user\s*portal|my\s*data|account\s*data|admin|database|portal|password|unlock)\b/i.test(lower)) {
+    if (/\b(firebase|user\s*portal|my\s*data|account\s*data)\b/i.test(lower)) {
+      return {
+        reply: hi
+          ? `Firebase User Data Portal (/portal) par apna Firebase Email ID aur Password dalkar sign in karein — aapke saare Orders, Bag, Wishlist, Addresses, Reviews, Resell Earnings, Help Tickets aur JSON Export ek hi dashboard me dikh jayenge!`
+          : `Sign in with your Firebase Email ID and Password on the User Data Portal (/portal) to view all your Orders, Bag, Wishlist, Addresses, Reviews, Resell Earnings, Help Tickets, and download a full JSON export.`,
+        link: { label: 'Open Firebase User Portal', path: '/portal' },
+      };
+    }
     return {
       reply: hi
-        ? `Database Portal (/admin) aapke server par configured database ya admin password se unlock hota hai. Main security ki wajah se passwords ya API keys show nahi kar sakta. Agar aap first time open kar rahe hain aur koi env password set nahi hai, toh aap apna password wahin create kar sakte hain.`
-        : `The Database Portal (/admin) unlocks using your configured server database or admin password. For security I cannot display passwords or API keys.`,
-      link: { label: 'Open Database Portal', path: '/admin' },
+        ? `Admin Database Portal (/admin) server database/admin password se unlock hota hai, aur User Portal (/portal) par Firebase ID & Password se apna saara customer data dekh sakte hain.`
+        : `Admin Database Portal (/admin) unlocks with your configured admin/database password, while the Firebase User Portal (/portal) lets users sign in with their ID & password to inspect all personal records.`,
+      link: { label: 'Open User Portal', path: '/portal' },
     };
   }
 
@@ -191,7 +198,7 @@ export function buildSmartCatalogReply(
     return {
       reply: hi
         ? `${budget ? `₹${budget.toLocaleString('en-IN')} ke andar ` : ''}yeh top Kartx products match hue hain:\n${lines.join('\n')}\n\nNote: ₹200+ orders par FREE delivery hai! Kisi bhi product par click karke details dekhein.`
-        : `Top matching products from our 10,000+ catalog${budget ? ` under ₹${budget.toLocaleString('en-IN')}` : ''}:\n${lines.join('\n')}\n\nOrders ₹200+ get FREE delivery!`,
+        : `Top matching products from our 480+ catalog${budget ? ` under ₹${budget.toLocaleString('en-IN')}` : ''}:\n${lines.join('\n')}\n\nOrders ₹200+ get FREE delivery!`,
       link:
         top.length === 1
           ? { label: `View ${first.name.slice(0, 28)}`, path: `/product/${first.id}` }
@@ -202,8 +209,8 @@ export function buildSmartCatalogReply(
   // 12. Friendly general fallback
   return {
     reply: hi
-      ? `Kartx par 10,000+ products (Electronics, Fashion, Home, Beauty, Sports, Books, Toys, Grocery, Accessories) available hain! Aap mujhe kisi product ka naam ya budget (jaise "headphones under 2000"), order tracking, coupons, delivery/GST fees, reseller hub, ya apna 6-digit pincode bhej sakte hain.`
-      : `Kartx has 10,000+ products across 9 categories (Electronics, Fashion, Home, Beauty, Sports, Books, Toys, Grocery & Accessories). Try asking for a product & budget (e.g., "headphones under 2000"), delivery/GST fees, coupons, order tracking, reselling, or your 6-digit pincode!`,
-    link: { label: 'Explore 10,000+ Products', path: '/shop' },
+      ? `Kartx par 480+ products (Electronics, Fashion, Home, Beauty, Sports, Books, Toys, Grocery, Accessories) realistic GST slabs (0%–28%) ke saath available hain! Aap product naam/budget, order tracking, coupons, Firebase User Portal (/portal), ya apna 6-digit pincode bhej sakte hain.`
+      : `Kartx has 480+ products across 9 categories with realistic GST slabs (0%–28%). Ask for products by budget (e.g., "headphones under 2000"), coupons, GST breakdown, order tracking, Firebase User Portal (/portal), or your 6-digit pincode!`,
+    link: { label: 'Explore 480+ Products', path: '/shop' },
   };
 }

@@ -1,6 +1,6 @@
 import type { SeedProduct } from './seed-data.ts';
 
-export const TARGET_CATALOG_SIZE = 10_000;
+export const TARGET_CATALOG_SIZE = 480;
 
 interface CategoryBlueprint {
   category: string;
@@ -262,6 +262,121 @@ export interface GeneratedProductRecord extends SeedProduct {
   createdAt: Date;
 }
 
+const FLASH_ONE_RUPEE_ITEMS: Array<{
+  brand: string;
+  item: string;
+  variant: string;
+  category: string;
+  originalPrice: number;
+  imageUrl: string;
+  specs: string;
+}> = [
+  {
+    brand: 'boAt',
+    item: 'Microfiber Screen Wipe Cloth',
+    variant: '₹1 Flash Steal',
+    category: 'Accessories',
+    originalPrice: 149,
+    imageUrl: '/src/assets/images/product_earbuds_1798093164667.jpg',
+    specs: 'Ultra-Soft Lint-Free · Safe for Laptops & Lenses · Pocket Sleeve',
+  },
+  {
+    brand: 'Portronics',
+    item: 'USB-C Cable Protector',
+    variant: '4-Pack ₹1 Drop',
+    category: 'Electronics',
+    originalPrice: 129,
+    imageUrl: '/src/assets/images/product_powerbank_1798094395448.jpg',
+    specs: 'Flexible Silicone · Anti-Fray Spiral Guard · Universal Fit',
+  },
+  {
+    brand: 'Penguin India',
+    item: 'Pocket Habit Tracker',
+    variant: '₹1 Flash Edition',
+    category: 'Books',
+    originalPrice: 99,
+    imageUrl: '/src/assets/images/product_book_habits_1798094398979.jpg',
+    specs: '64 Pages · 30-Day Streak Grid · 0% GST Exempt Book',
+  },
+  {
+    brand: 'Vahdam',
+    item: 'Masala Chai Trial Pack',
+    variant: '25g ₹1 Steal',
+    category: 'Grocery',
+    originalPrice: 149,
+    imageUrl: 'https://images.unsplash.com/photo-1556679343-c7306c1976bc?w=800',
+    specs: '10 Cups Yield · Assam Loose Leaf + Cardamom · FSSAI Certified',
+  },
+  {
+    brand: 'DailyObjects',
+    item: 'Anodized Metal Key Tag',
+    variant: '₹1 Flash Deal',
+    category: 'Accessories',
+    originalPrice: 199,
+    imageUrl: 'https://images.unsplash.com/photo-1627123424574-724758594e93?w=800',
+    specs: 'Matte Aluminum · Scratch Resistant · Heavy-Duty Split Ring',
+  },
+  {
+    brand: 'Boldfit',
+    item: 'Cotton Wrist Sweatband',
+    variant: '₹1 Flash Steal',
+    category: 'Sports',
+    originalPrice: 149,
+    imageUrl: 'https://images.unsplash.com/photo-1583454110551-21f2fa2afe61?w=800',
+    specs: 'High-Absorbency Terry · Stretch Knit · Washable',
+  },
+  {
+    brand: 'Minimalist',
+    item: 'SPF 30 Lip Balm Mini',
+    variant: '4g ₹1 Trial',
+    category: 'Beauty',
+    originalPrice: 179,
+    imageUrl: '/src/assets/images/product_skincare_set_1798093165144.jpg',
+    specs: 'Ceramide + Vitamin E · Zero White Cast · Fragrance Free',
+  },
+  {
+    brand: 'Milton',
+    item: 'Silicone Bottle Bumper',
+    variant: '₹1 Flash Steal',
+    category: 'Home',
+    originalPrice: 129,
+    imageUrl: '/src/assets/images/product_steel_bottle_1798094397923.jpg',
+    specs: 'Anti-Slip Base Boot · Fits 750ml–1L Bottles · BPA Free',
+  },
+  {
+    brand: 'Nivia',
+    item: 'Pro Coach Sports Whistle',
+    variant: '₹1 Flash Deal',
+    category: 'Sports',
+    originalPrice: 149,
+    imageUrl: 'https://images.unsplash.com/photo-1575361204480-aadea25e6e68?w=800',
+    specs: 'Pealess Loud Tone · Breakaway Lanyard · Match Ready',
+  },
+  {
+    brand: 'Skillmatics',
+    item: 'Pocket Brain Teaser Deck',
+    variant: '₹1 Flash Steal',
+    category: 'Toys',
+    originalPrice: 149,
+    imageUrl: 'https://images.unsplash.com/photo-1610890716171-6b1bb98ffd09?w=800',
+    specs: '30 Logic Cards · Ages 6+ · Travel-Ready Box',
+  },
+];
+
+const UNDER_200_PRICES = [49, 69, 79, 89, 99, 119, 129, 149, 169, 179, 199];
+
+const UNDER_200_ITEMS: Record<string, string[]> = {
+  Electronics: ['Braided USB-C Cable', 'OTG Type-C Adapter', 'Earphone Carry Case', 'Mini USB Reading Light'],
+  Fashion: ['Cotton Ankle Socks 3-Pack', 'Crew Neck Basic Tee', 'Handkerchief Cotton Set', 'Elastic Woven Belt'],
+  Home: ['Steel Tea Strainer', 'Microfiber Kitchen Towel', 'Magnetic Fridge Clip Set', 'Measuring Spoon Set'],
+  Books: ['Daily Stoic Pocket Notes', 'Mental Models Cheatbook', 'English Vocab Booster', 'Startup Checklist Zine'],
+  Accessories: ['Slim Card Sleeve', 'Laptop Webcam Privacy Cover', 'Velcro Cable Ties 10pk', 'Drawstring Gym Pouch'],
+  Beauty: ['Aloe Vera Travel Gel', 'Charcoal Face Wash Mini', 'SPF Lip Care Balm', 'Sheet Mask Hydrating'],
+  Sports: ['Skipping Jump Rope Lite', 'Gym Chalk Grip Block', 'Hand Grip Exerciser', 'Sports Water Bottle Cap'],
+  Toys: ['Classic 3x3 Puzzle Cube', 'Mini Wooden Yo-Yo', 'Uno-Style Card Deck', 'Origami Craft Pack'],
+  Grocery: ['Roasted Almond Pack 75g', 'Crunchy Peanut Butter Sachet', 'Green Tea 10-Bag Pack', 'Organic Chia Seeds 100g'],
+};
+
 let cachedGenerated: GeneratedProductRecord[] | null = null;
 
 export function generateExtraCatalogProducts(
@@ -279,21 +394,64 @@ export function generateExtraCatalogProducts(
 
   for (let i = 0; i < needed; i++) {
     const id = existingCount + i + 1;
+
+    // 1. First 10 items: ₹1 Flash Deal Steals
+    if (i < FLASH_ONE_RUPEE_ITEMS.length) {
+      const f = FLASH_ONE_RUPEE_ITEMS[i];
+      const name = `${f.brand} ${f.item} (${f.variant})`;
+      const slug = `${f.brand}-${f.item}-${id}`
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '');
+      result[i] = {
+        id,
+        slug,
+        name,
+        description: `Limited Kartx ₹1 Flash Steal! ${f.brand} ${f.item} for just ₹1 (MRP ₹${f.originalPrice}). Add with any order or grab solo with fast India-wide delivery.`,
+        price: 1,
+        originalPrice: f.originalPrice,
+        imageUrl: f.imageUrl,
+        stock: 45 + i * 5,
+        category: f.category,
+        specs: f.specs,
+        rating: Number((4.5 + (i % 5) * 0.1).toFixed(1)),
+        reviewCount: 320 + i * 47,
+        isFeatured: true,
+        createdAt: new Date(baseTime + i * 3_600_000),
+      };
+      continue;
+    }
+
     const bp = BLUEPRINTS[i % BLUEPRINTS.length];
     const brand = bp.brands[Math.floor(rand() * bp.brands.length)];
-    const item = bp.items[Math.floor(rand() * bp.items.length)];
-    const variant = bp.variants[Math.floor(rand() * bp.variants.length)];
     const imageUrl = bp.images[Math.floor(rand() * bp.images.length)];
     const spec = bp.specs[Math.floor(rand() * bp.specs.length)];
 
+    // 2. Next 65 items (i = 10..74): Everyday Under-₹200 Steals (₹49 to ₹199)
+    const isUnder200Tier = i >= FLASH_ONE_RUPEE_ITEMS.length && i < FLASH_ONE_RUPEE_ITEMS.length + 65;
+    const budgetPool = UNDER_200_ITEMS[bp.category] ?? bp.items;
+    const item = isUnder200Tier
+      ? budgetPool[Math.floor(rand() * budgetPool.length)]
+      : bp.items[Math.floor(rand() * bp.items.length)];
+    const variant = isUnder200Tier
+      ? ['Saver Pack', 'Mini Edition', 'Value Deal', 'Compact'][Math.floor(rand() * 4)]
+      : bp.variants[Math.floor(rand() * bp.variants.length)];
+
     const [minP, maxP] = bp.priceRange;
     const rawPrice = minP + Math.floor(rand() * (maxP - minP));
-    // Snap prices cleanly to realistic retail endings (99 / 49)
-    const price = Math.max(199, Math.floor(rawPrice / 50) * 50 + (rand() > 0.5 ? 49 : -1));
-    const discountPct = 0.15 + rand() * 0.42;
-    const originalPrice = Math.max(price + 100, Math.round((price / (1 - discountPct)) / 10) * 10 - 1);
+    const price = isUnder200Tier
+      ? UNDER_200_PRICES[Math.floor(rand() * UNDER_200_PRICES.length)]
+      : Math.max(249, Math.floor(rawPrice / 50) * 50 + (rand() > 0.5 ? 49 : -1));
+    const discountPct = isUnder200Tier ? 0.25 + rand() * 0.45 : 0.15 + rand() * 0.42;
+    const originalPrice = isUnder200Tier
+      ? Math.max(price + 50, Math.round((price / (1 - discountPct)) / 10) * 10 - 1)
+      : Math.max(price + 100, Math.round((price / (1 - discountPct)) / 10) * 10 - 1);
 
-    const stock = rand() < 0.03 ? 0 : 5 + Math.floor(rand() * 140);
+    const stock = isUnder200Tier
+      ? 18 + Math.floor(rand() * 110)
+      : rand() < 0.03
+        ? 0
+        : 5 + Math.floor(rand() * 140);
     const rating = Number((3.8 + rand() * 1.2).toFixed(1));
     const reviewCount = 12 + Math.floor(rand() * 980);
     const modelCode = `${id}`;
@@ -307,7 +465,9 @@ export function generateExtraCatalogProducts(
       id,
       slug,
       name,
-      description: `${brand} ${item} (${variant}) built for everyday reliability and value across India. Includes Kartx quality check, 14-day easy returns, and fast branch-routed delivery.`,
+      description: isUnder200Tier
+        ? `Everyday Saver Under ₹200: ${brand} ${item} (${variant}). Genuine quality check, instant GST invoice, and fast branch-routed delivery.`
+        : `${brand} ${item} (${variant}) built for everyday reliability and value across India. Includes Kartx quality check, 14-day easy returns, and fast branch-routed delivery.`,
       price,
       originalPrice,
       imageUrl,

@@ -15,6 +15,18 @@
       "destination": "/api/payments?__route=:path*"
     },
     {
+      "source": "/api/products/:path*",
+      "destination": "/api/products?__route=:path*"
+    },
+    {
+      "source": "/api/categories",
+      "destination": "/api/products?__route=categories"
+    },
+    {
+      "source": "/api/account/portal",
+      "destination": "/api/portal"
+    },
+    {
       "source": "/((?!api/).*)",
       "destination": "/index.html"
     }

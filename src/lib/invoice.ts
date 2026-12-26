@@ -15,7 +15,7 @@ export function downloadOrderInvoicePdf(order: Order) {
   doc.text('KARTX', 16, 17);
   doc.setFontSize(10);
   doc.setFont('helvetica', 'normal');
-  doc.text('Shop Smart. Live Better.  |  GST Tax Invoice', 16, 25);
+  doc.text('Shop Smart. Live Better.  |  GST Tax Invoice (HSN Itemized)', 16, 25);
 
   doc.setTextColor(31, 41, 55);
   doc.setFontSize(11);
@@ -39,32 +39,11 @@ export function downloadOrderInvoicePdf(order: Order) {
   doc.text(addr.street, 125, 59, { maxWidth: 70 });
   doc.text(`${addr.city}, ${addr.state} ${addr.pincode}`, 125, 68);
   doc.text(`Phone: ${addr.phone}`, 125, 74);
-
-  // Table header
-  let y = 90;
-  doc.setFillColor(243, 244, 246);
-  doc.rect(16, y - 6, 178, 9, 'F');
-  doc.setFont('helvetica', 'bold');
-  doc.text('Item', 19, y);
-  doc.text('Qty', 122, y);
-  doc.text('Unit Price', 140, y);
-  doc.text('Amount', 172, y);
-
-  y += 10;
-  doc.setFont('helvetica', 'normal');
-  for (const item of order.items) {
-    doc.text(item.name.slice(0, 46), 19, y);
-    doc.text(String(item.quantity), 124, y);
-    doc.text(`INR ${item.price.toLocaleString('en-IN')}`, 140, y);
-    doc.text(`INR ${(item.price * item.quantity).toLocaleString('en-IN')}`, 172, y);
-    y += 8;
+  if (addr.gstin) {
+    doc.setFont('helvetica', 'bold');
+    doc.text(`Buyer GSTIN: ${addr.gstin.toUpperCase()}`, 125, 80);
+    doc.setFont('helvetica', 'normal');
   }
-
-  // Totals breakdown
-  y += 6;
-  doc.setDrawColor(229, 231, 235);
-  doc.line(16, y, 194, y);
-  y += 9;
 
   const subtotal = order.subtotalAmount || order.totalAmount;
   const computed = calculateOrderPricing({
@@ -72,49 +51,93 @@ export function downloadOrderInvoicePdf(order: Order) {
     discountAmount: order.discountAmount,
     loyaltyPointsUsed: order.loyaltyPointsUsed,
     giftWrapFee: order.giftWrapFee,
+    items: order.items,
   });
+
+  // Table header
+  let y = 92;
+  doc.setFillColor(243, 244, 246);
+  doc.rect(16, y - 6, 178, 9, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.text('Item', 18, y);
+  doc.text('HSN', 98, y);
+  doc.text('GST', 114, y);
+  doc.text('Qty', 130, y);
+  doc.text('Tax', 146, y);
+  doc.text('Amount', 170, y);
+
+  y += 9;
+  doc.setFont('helvetica', 'normal');
+  for (let idx = 0; idx < order.items.length; idx++) {
+    const item = order.items[idx];
+    const detail = computed.itemGstDetails[idx];
+    doc.text(item.name.slice(0, 38), 18, y);
+    doc.text(detail?.hsn ?? '9999', 98, y);
+    doc.text(`${detail?.gstRate ?? 18}%`, 114, y);
+    doc.text(String(item.quantity), 132, y);
+    doc.text(`INR ${(detail?.gstAmount ?? 0).toLocaleString('en-IN')}`, 146, y);
+    doc.text(`INR ${(item.price * item.quantity).toLocaleString('en-IN')}`, 170, y);
+    y += 7.5;
+  }
+
+  // Totals breakdown
+  y += 5;
+  doc.setDrawColor(229, 231, 235);
+  doc.line(16, y, 194, y);
+  y += 9;
+
   const deliveryFee = order.deliveryFee ?? computed.deliveryFee;
   const platformFee = order.platformFee ?? computed.platformFee;
   const gstAmount = order.gstAmount ?? computed.gstAmount;
+  const cgst = Math.floor(gstAmount / 2);
+  const sgst = gstAmount - cgst;
 
-  doc.text('Subtotal:', 130, y);
-  doc.text(`INR ${subtotal.toLocaleString('en-IN')}`, 172, y);
-  y += 7;
+  doc.setFontSize(9.5);
+  doc.text('Subtotal:', 126, y);
+  doc.text(`INR ${subtotal.toLocaleString('en-IN')}`, 170, y);
+  y += 6.5;
 
   if (order.discountAmount > 0) {
-    doc.text(`Coupon (${order.couponCode ?? 'PROMO'}):`, 130, y);
-    doc.text(`- INR ${order.discountAmount.toLocaleString('en-IN')}`, 172, y);
-    y += 7;
+    doc.text(`Coupon (${order.couponCode ?? 'PROMO'}):`, 126, y);
+    doc.text(`- INR ${order.discountAmount.toLocaleString('en-IN')}`, 170, y);
+    y += 6.5;
   }
   if (order.loyaltyPointsUsed > 0) {
-    doc.text('Loyalty Points Used:', 130, y);
-    doc.text(`- INR ${order.loyaltyPointsUsed.toLocaleString('en-IN')}`, 172, y);
-    y += 7;
+    doc.text('Loyalty Points Used:', 126, y);
+    doc.text(`- INR ${order.loyaltyPointsUsed.toLocaleString('en-IN')}`, 170, y);
+    y += 6.5;
   }
   if (order.giftWrapFee > 0) {
-    doc.text('Gift Wrap:', 130, y);
-    doc.text(`+ INR ${order.giftWrapFee.toLocaleString('en-IN')}`, 172, y);
-    y += 7;
+    doc.text('Gift Wrap:', 126, y);
+    doc.text(`+ INR ${order.giftWrapFee.toLocaleString('en-IN')}`, 170, y);
+    y += 6.5;
   }
-  doc.text('Delivery Fee:', 130, y);
-  doc.text(deliveryFee === 0 ? 'FREE' : `+ INR ${deliveryFee.toLocaleString('en-IN')}`, 172, y);
-  y += 7;
-  doc.text('Platform Fee:', 130, y);
-  doc.text(`+ INR ${platformFee.toLocaleString('en-IN')}`, 172, y);
-  y += 7;
-  doc.text('GST (INR 15-50):', 130, y);
-  doc.text(`+ INR ${gstAmount.toLocaleString('en-IN')}`, 172, y);
+  doc.text('Delivery Fee:', 126, y);
+  doc.text(deliveryFee === 0 ? 'FREE' : `+ INR ${deliveryFee.toLocaleString('en-IN')}`, 170, y);
+  y += 6.5;
+  doc.text('Platform Fee:', 126, y);
+  doc.text(`+ INR ${platformFee.toLocaleString('en-IN')}`, 170, y);
+  y += 6.5;
+  doc.text(`Total GST (${computed.effectiveGstRate}% avg):`, 126, y);
+  doc.text(`+ INR ${gstAmount.toLocaleString('en-IN')}`, 170, y);
+  y += 6;
+  doc.setFontSize(8.5);
+  doc.setTextColor(107, 114, 128);
+  doc.text(`CGST: INR ${cgst.toLocaleString('en-IN')}  |  SGST: INR ${sgst.toLocaleString('en-IN')}`, 126, y);
+  doc.setTextColor(31, 41, 55);
+  doc.setFontSize(9.5);
   y += 7;
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
-  doc.text('Total Paid:', 130, y + 3);
-  doc.text(`INR ${order.totalAmount.toLocaleString('en-IN')}`, 172, y + 3);
+  doc.text('Total Paid:', 126, y + 2);
+  doc.text(`INR ${order.totalAmount.toLocaleString('en-IN')}`, 170, y + 2);
 
   doc.setFontSize(8.5);
   doc.setFont('helvetica', 'normal');
   doc.setTextColor(107, 114, 128);
-  doc.text('Thank you for shopping with Kartx — Ahmedabad Fulfillment Hub.', 16, 280);
+  doc.text('Seller GSTIN: 24AABCK9142F1Z8  |  Kartx Fulfillment Hub, Ahmedabad, Gujarat.', 16, 280);
 
   doc.save(`Kartx-Invoice-${order.id}.pdf`);
 }

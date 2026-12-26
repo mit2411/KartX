@@ -278,7 +278,7 @@ export function PolicyPage({ slug }: { slug: PolicySlug }) {
                       }}
                       className={`block px-2.5 py-1.5 rounded-lg text-xs leading-snug transition-colors ${
                         activeId === item.id
-                          ? 'bg-[#1E3A8A]/10 dark:bg-blue-900/40 text-[#1E3A8A] dark:text-blue-300 font-semibold border-l-2 border-[#F97316]'
+                          ? 'bg-[#1E3A8A]/10 dark:bg-blue-900/40 text-[#1E3A8A] dark:text-blue-300 font-semibold ring-1 ring-[#F97316]/40'
                           : 'text-gray-600 dark:text-slate-400 hover:bg-gray-50 dark:hover:bg-slate-800 hover:text-[#1F2937] dark:hover:text-white'
                       }`}
                     >

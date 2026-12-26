@@ -10,8 +10,71 @@ export const FREE_DELIVERY_THRESHOLD = 200;
 export const DELIVERY_FEE_UNDER_THRESHOLD = 99;
 export const PLATFORM_FEE = 9;
 export const GST_RATE = 0.18;
-export const MIN_GST = 15;
-export const MAX_GST = 50;
+
+export function getProductGstInfo(category, unitPrice, productName = '') {
+  const cat = String(category || '').trim().toLowerCase();
+  const name = String(productName || '').trim().toLowerCase();
+  const price = Math.max(0, Number(unitPrice) || 0);
+
+  if (cat.includes('book')) {
+    return { rate: 0, hsn: '4901', label: 'Books · 0% GST Exempt' };
+  }
+  if (cat.includes('grocery') || cat.includes('gourmet')) {
+    return { rate: 5, hsn: '0901', label: 'Essential Foods · 5% GST' };
+  }
+  if (cat.includes('fashion')) {
+    if (price <= 1000) {
+      return { rate: 5, hsn: '6109', label: 'Apparel ≤ ₹1,000 · 5% GST' };
+    }
+    return { rate: 12, hsn: '6205', label: 'Apparel & Footwear > ₹1,000 · 12% GST' };
+  }
+  if (cat.includes('toy') || cat.includes('game')) {
+    return { rate: 12, hsn: '9503', label: 'Toys & Games · 12% GST' };
+  }
+  if (cat.includes('sport') || cat.includes('fitness')) {
+    return { rate: 12, hsn: '9506', label: 'Sports & Fitness · 12% GST' };
+  }
+  if (cat.includes('home') || cat.includes('kitchen') || cat.includes('wellness')) {
+    const isAppliance =
+      price > 1500 ||
+      /(cooker|kettle|coffee|fryer|lamp|diffuser|electric|clock)/.test(name);
+    if (isAppliance) {
+      return { rate: 18, hsn: '8516', label: 'Home Appliances & Lighting · 18% GST' };
+    }
+    return { rate: 12, hsn: '7323', label: 'Home Essentials · 12% GST' };
+  }
+  if (cat.includes('beauty') || cat.includes('personal care')) {
+    const isLuxuryFragrance =
+      price >= 2000 || /(perfum|parfum|mist|fragrance|eau de)/.test(name);
+    if (isLuxuryFragrance) {
+      return { rate: 28, hsn: '3303', label: 'Perfumes & Luxury Beauty · 28% GST' };
+    }
+    return { rate: 18, hsn: '3304', label: 'Skincare & Grooming · 18% GST' };
+  }
+  if (cat.includes('accessor') || cat.includes('carry')) {
+    return { rate: 18, hsn: '4202', label: 'Bags, Eyewear & Carry · 18% GST' };
+  }
+  if (cat.includes('electronic') || cat.includes('audio')) {
+    return { rate: 18, hsn: '8518', label: 'Consumer Electronics · 18% GST' };
+  }
+  return { rate: 18, hsn: '9999', label: 'Standard Goods · 18% GST' };
+}
+
+export function calculateItemsGstAmount(items, subtotal, taxableSubtotal, platformFee) {
+  const platformGst = Math.round(platformFee * GST_RATE);
+  if (!Array.isArray(items) || items.length === 0 || subtotal <= 0) {
+    return Math.round(taxableSubtotal * GST_RATE) + platformGst;
+  }
+  const ratio = taxableSubtotal / subtotal;
+  let sum = 0;
+  for (const item of items) {
+    const lineSubtotal = Math.round((Number(item.price) || 0) * (Number(item.quantity) || 1));
+    const itemTaxable = Math.max(0, Math.round(lineSubtotal * ratio));
+    const info = getProductGstInfo(item.category, item.price, item.name);
+    sum += Math.round((itemTaxable * info.rate) / 100);
+  }
+  return sum + platformGst;
+}
 
 const require = createRequire(import.meta.url);
 
@@ -58,11 +121,95 @@ export function getRazorpayCredentials() {
   return null;
 }
 
-export function getSupabaseConfig() {
+export function isValidSupabaseUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || '').trim());
+    return (
+      u.protocol === 'https:' &&
+      /^[a-z0-9-]+\.supabase\.(co|in|red)$/i.test(u.hostname) &&
+      !u.username &&
+      !u.password
+    );
+  } catch {
+    return false;
+  }
+}
+
+function getTokenCryptoKey() {
+  const seed =
+    cleanEnvValue(process.env.ADMIN_SESSION_SECRET) ||
+    cleanEnvValue(process.env.ADMIN_PASSWORD) ||
+    cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY) ||
+    cleanEnvValue(process.env.POSTGRES_PASSWORD) ||
+    'kartx-vercel-runtime-key';
+  return crypto.createHash('sha256').update(`kartx-sb-seal:${seed}`).digest();
+}
+
+export function sealSupabaseSession(cfg) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getTokenCryptoKey(), iv);
+  const plaintext = JSON.stringify({ url: cfg.url, key: cfg.key });
+  const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('base64url')}.${tag.toString('base64url')}.${encrypted.toString('base64url')}`;
+}
+
+export function unsealSupabaseSession(sealed) {
+  if (!sealed) return null;
+  try {
+    const parts = String(sealed).split('.');
+    if (parts.length !== 3) return null;
+    const [ivB64, tagB64, dataB64] = parts;
+    const decipher = crypto.createDecipheriv(
+      'aes-256-gcm',
+      getTokenCryptoKey(),
+      Buffer.from(ivB64, 'base64url'),
+    );
+    decipher.setAuthTag(Buffer.from(tagB64, 'base64url'));
+    const dec = Buffer.concat([
+      decipher.update(Buffer.from(dataB64, 'base64url')),
+      decipher.final(),
+    ]).toString('utf8');
+    const parsed = JSON.parse(dec);
+    if (isValidSupabaseUrl(parsed?.url) && cleanEnvValue(parsed?.key)) {
+      return {
+        url: String(parsed.url).replace(/\/+$/, ''),
+        key: cleanEnvValue(parsed.key),
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function getSupabaseConfig(req = null) {
+  const token = String(req?.headers?.['x-admin-token'] || req?.headers?.['X-Admin-Token'] || '').trim();
+  if (token) {
+    const parts = token.split('.');
+    if (parts.length === 4 && parts[2]) {
+      // 4-part token: exp.nonce.sealedSb.sig — read sealed custom Supabase connection if valid
+      const unsealed = unsealSupabaseSession(parts[2]);
+      if (unsealed) {
+        return {
+          url: unsealed.url,
+          headers: {
+            apikey: unsealed.key,
+            Authorization: `Bearer ${unsealed.key}`,
+            'Content-Type': 'application/json',
+          },
+        };
+      }
+    }
+  }
+
   const url =
+    cleanEnvValue(process.env.SUPABASE_URL) ||
     cleanEnvValue(process.env.VITE_SUPABASE_URL) ||
-    cleanEnvValue(process.env.SUPABASE_URL);
-  const serviceKey = cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY);
+    cleanEnvValue(process.env.NEXT_PUBLIC_SUPABASE_URL);
+  const serviceKey =
+    cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY) ||
+    cleanEnvValue(process.env.SUPABASE_SECRET_KEY);
   if (!url || !serviceKey) return null;
   return {
     url: url.replace(/\/+$/, ''),
@@ -75,7 +222,14 @@ export function getSupabaseConfig() {
 }
 
 export function setCors(res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  if (Object.prototype.hasOwnProperty.call(res, '__corsOrigin')) {
+    if (res.__corsOrigin) {
+      res.setHeader('Access-Control-Allow-Origin', res.__corsOrigin);
+      res.setHeader('Vary', 'Origin');
+    }
+  } else {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+  }
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization,X-Admin-Token');
 }
@@ -135,7 +289,16 @@ export async function verifyFirebaseUser(req) {
     const data = await r.json();
     const user = data?.users?.[0];
     if (!user?.localId) return null;
-    return { uid: user.localId, email: user.email || '' };
+    return {
+      uid: user.localId,
+      email: user.email || '',
+      displayName: user.displayName || '',
+      photoUrl: user.photoUrl || '',
+      emailVerified: Boolean(user.emailVerified),
+      createdAt: user.createdAt || null,
+      lastLoginAt: user.lastLoginAt || null,
+      providerUserInfo: Array.isArray(user.providerUserInfo) ? user.providerUserInfo : [],
+    };
   } catch {
     return null;
   }
@@ -212,9 +375,7 @@ export async function resolveOrderItemsAndTotals(userUid, body, sb) {
   const deliveryFee = subtotal > 0 && subtotal < FREE_DELIVERY_THRESHOLD ? DELIVERY_FEE_UNDER_THRESHOLD : 0;
   const platformFee = subtotal > 0 ? PLATFORM_FEE : 0;
   const gstAmount =
-    subtotal > 0
-      ? Math.min(MAX_GST, Math.max(MIN_GST, Math.round((taxableSubtotal + platformFee) * GST_RATE)))
-      : 0;
+    subtotal > 0 ? calculateItemsGstAmount(items, subtotal, taxableSubtotal, platformFee) : 0;
   const totalAmount = Math.max(1, taxableSubtotal + giftWrapFee + deliveryFee + platformFee + gstAmount);
 
   return {

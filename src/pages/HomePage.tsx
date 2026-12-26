@@ -3,25 +3,33 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   Apple,
   ArrowRight,
+  BadgePercent,
   BookOpen,
   ChevronLeft,
   ChevronRight,
   Clock,
+  CreditCard,
   Dumbbell,
   Flame,
   Gamepad2,
   Glasses,
   Home as HomeIcon,
+  Layers,
+  ShieldCheck,
   Shirt,
   Smartphone,
   Sparkles,
   Star,
   Store,
+  Tag,
   TrendingUp,
+  Zap,
 } from 'lucide-react';
 import { ShimmerCardSkeleton, StaggerGrid, StaggerItem } from '../components/MotionPrimitives.tsx';
 import { ProductCard } from '../components/ProductCard.tsx';
+import { QuickViewModal } from '../components/QuickViewModal.tsx';
 import { useApp } from '../lib/context.tsx';
+import { formatMoney } from '../lib/format.ts';
 import type { Product } from '../types.ts';
 
 interface HeroSlide {
@@ -242,6 +250,7 @@ export function HomePage() {
   const [slideIdx, setSlideIdx] = useState(0);
   const [slideDir, setSlideDir] = useState(1);
   const [paused, setPaused] = useState(false);
+  const [quickViewProduct, setQuickViewProduct] = useState<Product | null>(null);
   const trendingRef = useRef<HTMLDivElement | null>(null);
   const dealClock = useDealCountdown();
 
@@ -264,6 +273,27 @@ export function HomePage() {
 
   const dealsOfDay = useMemo(() => {
     return [...allProducts]
+      .sort((a, b) => getDiscountPct(b) - getDiscountPct(a) || b.rating - a.rating)
+      .slice(0, 8);
+  }, [allProducts]);
+
+  const oneRupeeDeals = useMemo(() => {
+    return [...allProducts]
+      .filter((p) => p.price === 1 && p.stock > 0)
+      .sort((a, b) => b.rating - a.rating)
+      .slice(0, 8);
+  }, [allProducts]);
+
+  const underTwoHundredDeals = useMemo(() => {
+    return [...allProducts]
+      .filter((p) => p.price > 1 && p.price <= 200 && p.stock > 0)
+      .sort((a, b) => getDiscountPct(b) - getDiscountPct(a) || b.rating - a.rating)
+      .slice(0, 8);
+  }, [allProducts]);
+
+  const budgetSteals = useMemo(() => {
+    return [...allProducts]
+      .filter((p) => p.price > 200 && p.price <= 999 && p.stock > 0)
       .sort((a, b) => getDiscountPct(b) - getDiscountPct(a) || b.rating - a.rating)
       .slice(0, 8);
   }, [allProducts]);
@@ -479,14 +509,14 @@ export function HomePage() {
 
       {/* Quick Feature Access Strip */}
       <section className="max-w-[1280px] mx-auto px-4 sm:px-6">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
           <button
             type="button"
             onClick={() => navigate('/shop')}
             className="kartx-card p-5 text-left flex items-center gap-4 hover:border-[#1E3A8A] transition-colors cursor-pointer group"
           >
             <span className="w-11 h-11 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-[#1E3A8A] dark:text-[#0EA5E9] flex items-center justify-center shrink-0">
-              <Sparkles className="w-5 h-5" />
+              <Layers className="w-5 h-5" />
             </span>
             <div className="min-w-0 flex-1">
               <p className="font-display text-sm font-extrabold text-[#1F2937] dark:text-white group-hover:text-[#1E3A8A] dark:group-hover:text-[#0EA5E9]">
@@ -501,10 +531,29 @@ export function HomePage() {
 
           <button
             type="button"
+            onClick={() => navigate('/shop?maxPrice=200')}
+            className="kartx-card p-5 text-left flex items-center gap-4 hover:border-emerald-600 transition-colors cursor-pointer group"
+          >
+            <span className="w-11 h-11 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+              <Zap className="w-5 h-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="font-display text-sm font-extrabold text-[#1F2937] dark:text-white group-hover:text-emerald-600 dark:group-hover:text-emerald-400">
+                ₹1 &amp; Under ₹200
+              </p>
+              <p className="text-xs text-[#6B7280] dark:text-[#94A3B8] mt-0.5">
+                Daily flash steals &amp; budget essentials
+              </p>
+            </div>
+            <ArrowRight className="w-4 h-4 text-gray-400 group-hover:translate-x-0.5 transition-transform shrink-0" />
+          </button>
+
+          <button
+            type="button"
             onClick={() => navigate('/resell')}
             className="kartx-card p-5 text-left flex items-center gap-4 hover:border-[#16A34A] transition-colors cursor-pointer group"
           >
-            <span className="w-11 h-11 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-[#16A34A] flex items-center justify-center shrink-0">
+            <span className="w-11 h-11 rounded-xl bg-teal-50 dark:bg-teal-950/40 text-[#16A34A] flex items-center justify-center shrink-0">
               <TrendingUp className="w-5 h-5" />
             </span>
             <div className="min-w-0 flex-1">
@@ -539,6 +588,136 @@ export function HomePage() {
         </div>
       </section>
 
+      {/* Bank & UPI Offers Ribbon */}
+      <section className="max-w-[1280px] mx-auto px-4 sm:px-6">
+        <div className="rounded-2xl bg-gradient-to-r from-[#1E3A8A] via-indigo-900 to-[#0F172A] text-white px-5 py-4 flex flex-wrap items-center justify-between gap-4 shadow-md">
+          <div className="flex flex-wrap items-center gap-4 sm:gap-6 text-xs sm:text-sm font-medium">
+            <span className="inline-flex items-center gap-2">
+              <BadgePercent className="w-4 h-4 text-[#F97316]" />
+              <span>10% Instant Off on UPI</span>
+            </span>
+            <span className="hidden sm:inline text-white/30">|</span>
+            <span className="inline-flex items-center gap-2">
+              <CreditCard className="w-4 h-4 text-sky-300" />
+              <span>5% Cashback on Kartx Axis &amp; No-Cost EMI</span>
+            </span>
+            <span className="hidden md:inline text-white/30">|</span>
+            <span className="inline-flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-emerald-400" />
+              <span>0%–28% Honest GST Invoices</span>
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate('/coupons')}
+            className="px-3.5 py-1.5 rounded-lg bg-[#F97316] hover:bg-orange-600 text-xs font-bold text-white cursor-pointer transition-colors"
+          >
+            Claim Offers
+          </button>
+        </div>
+      </section>
+
+      {/* 2b. ₹1 Flash Steals Spotlight */}
+      {oneRupeeDeals.length > 0 && (
+        <section className="max-w-[1280px] mx-auto px-4 sm:px-6">
+          <div className="rounded-2xl border border-emerald-500/30 bg-gradient-to-br from-emerald-950/[0.04] via-white to-teal-50/40 dark:from-emerald-950/35 dark:via-slate-900 dark:to-slate-900 p-5 sm:p-6 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-emerald-500/15">
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-2">
+                  <span className="w-8 h-8 rounded-lg bg-emerald-600 text-white flex items-center justify-center shadow-sm">
+                    <Zap className="w-4 h-4 fill-current" />
+                  </span>
+                  <div>
+                    <h2 className="font-display text-xl sm:text-2xl font-extrabold text-[#1F2937] dark:text-white">
+                      {formatMoney(1, currency)} Flash Steals
+                    </h2>
+                    <p className="text-xs text-gray-500 dark:text-slate-400">
+                      Limited-stock daily steals at just ₹1 each — grab before they sell out
+                    </p>
+                  </div>
+                </div>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-600 text-white text-xs font-mono font-bold tabular-nums">
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>Live · {dealClock}</span>
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('/shop?maxPrice=1')}
+                className="group inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-emerald-700 dark:text-emerald-400 hover:text-[#F97316] whitespace-nowrap cursor-pointer"
+              >
+                <span>View all ₹1 deals</span>
+                <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+              </button>
+            </div>
+
+            <div className="mt-5 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-5">
+              {oneRupeeDeals.map((product) => (
+                <ProductCard
+                  key={product.id}
+                  product={product}
+                  currency={currency}
+                  isWishlisted={wishSet.has(product.id)}
+                  isCompared={compareIds.includes(product.id)}
+                  onOpen={(id) => navigate(`/product/${id}`)}
+                  onQuickView={setQuickViewProduct}
+                  onAddToCart={(p) => addToCart(p, 1)}
+                  onToggleWishlist={toggleWishlist}
+                  onToggleCompare={toggleCompare}
+                />
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* 2c. Everyday Super Savers Below ₹200 */}
+      {underTwoHundredDeals.length > 0 && (
+        <section className="max-w-[1280px] mx-auto px-4 sm:px-6">
+          <div className="bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-gray-100 dark:border-slate-800">
+              <div className="flex items-center gap-2.5">
+                <span className="w-8 h-8 rounded-lg bg-[#1E3A8A]/10 dark:bg-sky-500/15 text-[#1E3A8A] dark:text-[#0EA5E9] flex items-center justify-center">
+                  <Tag className="w-4 h-4" />
+                </span>
+                <div>
+                  <h2 className="font-display text-xl sm:text-2xl font-extrabold text-[#1F2937] dark:text-white">
+                    Super Savers Below {formatMoney(200, currency)}
+                  </h2>
+                  <p className="text-xs text-gray-500 dark:text-slate-400">
+                    Everyday chargers, stationery, snacks, grooming &amp; home picks under ₹200
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('/shop?maxPrice=200')}
+                className="group inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-[#1E3A8A] dark:text-blue-400 hover:text-[#F97316] whitespace-nowrap cursor-pointer"
+              >
+                <span>See all under ₹200</span>
+                <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+              </button>
+            </div>
+            <div className="mt-5 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-5">
+              {underTwoHundredDeals.map((product) => (
+                <ProductCard
+                  key={product.id}
+                  product={product}
+                  currency={currency}
+                  isWishlisted={wishSet.has(product.id)}
+                  isCompared={compareIds.includes(product.id)}
+                  onOpen={(id) => navigate(`/product/${id}`)}
+                  onQuickView={setQuickViewProduct}
+                  onAddToCart={(p) => addToCart(p, 1)}
+                  onToggleWishlist={toggleWishlist}
+                  onToggleCompare={toggleCompare}
+                />
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* 3. Deals of the Day */}
       <section className="max-w-[1280px] mx-auto px-4 sm:px-6">
         <div className="bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xs">
@@ -558,9 +737,10 @@ export function HomePage() {
             <button
               type="button"
               onClick={() => navigate('/shop')}
-              className="text-xs sm:text-sm font-semibold text-[#1E3A8A] dark:text-blue-400 hover:text-[#F97316] cursor-pointer"
+              className="group inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-[#1E3A8A] dark:text-blue-400 hover:text-[#F97316] whitespace-nowrap cursor-pointer"
             >
-              See all deals →
+              <span>See all deals</span>
+              <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
             </button>
           </div>
 
@@ -580,6 +760,7 @@ export function HomePage() {
                     isWishlisted={wishSet.has(product.id)}
                     isCompared={compareIds.includes(product.id)}
                     onOpen={(id) => navigate(`/product/${id}`)}
+                    onQuickView={setQuickViewProduct}
                     onAddToCart={(p) => addToCart(p, 1)}
                     onToggleWishlist={toggleWishlist}
                     onToggleCompare={toggleCompare}
@@ -590,6 +771,51 @@ export function HomePage() {
           )}
         </div>
       </section>
+
+      {/* 3b. Budget Steals Under ₹999 */}
+      {budgetSteals.length > 0 && (
+        <section className="max-w-[1280px] mx-auto px-4 sm:px-6">
+          <div className="bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-gray-100 dark:border-slate-800">
+              <div className="flex items-center gap-2">
+                <Tag className="w-5 h-5 text-[#16A34A]" />
+                <div>
+                  <h2 className="font-display text-xl sm:text-2xl font-extrabold text-[#1F2937] dark:text-white">
+                    Budget Steals Under {formatMoney(999, currency)}
+                  </h2>
+                  <p className="text-xs text-gray-500 dark:text-slate-400">
+                    High-value essentials &amp; bestsellers under ₹999 with fast delivery
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('/shop')}
+                className="group inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-[#1E3A8A] dark:text-blue-400 hover:text-[#F97316] whitespace-nowrap cursor-pointer"
+              >
+                <span>Shop all budget picks</span>
+                <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
+              </button>
+            </div>
+            <div className="mt-5 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-5">
+              {budgetSteals.map((product) => (
+                <ProductCard
+                  key={product.id}
+                  product={product}
+                  currency={currency}
+                  isWishlisted={wishSet.has(product.id)}
+                  isCompared={compareIds.includes(product.id)}
+                  onOpen={(id) => navigate(`/product/${id}`)}
+                  onQuickView={setQuickViewProduct}
+                  onAddToCart={(p) => addToCart(p, 1)}
+                  onToggleWishlist={toggleWishlist}
+                  onToggleCompare={toggleCompare}
+                />
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* 4. Trending Now Horizontal Carousel */}
       <section className="max-w-[1280px] mx-auto px-4 sm:px-6">
@@ -642,6 +868,7 @@ export function HomePage() {
                       isWishlisted={wishSet.has(product.id)}
                       isCompared={compareIds.includes(product.id)}
                       onOpen={(id) => navigate(`/product/${id}`)}
+                      onQuickView={setQuickViewProduct}
                       onAddToCart={(p) => addToCart(p, 1)}
                       onToggleWishlist={toggleWishlist}
                       onToggleCompare={toggleCompare}
@@ -671,9 +898,10 @@ export function HomePage() {
               <button
                 type="button"
                 onClick={() => navigate(`/category/${row.slug}`)}
-                className="text-xs sm:text-sm font-semibold text-[#1E3A8A] dark:text-blue-400 hover:text-[#F97316] whitespace-nowrap cursor-pointer"
+                className="group inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-[#1E3A8A] dark:text-blue-400 hover:text-[#F97316] whitespace-nowrap cursor-pointer"
               >
-                See all →
+                <span>See all</span>
+                <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
               </button>
             </div>
             <div className="mt-5 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-5">
@@ -685,6 +913,7 @@ export function HomePage() {
                   isWishlisted={wishSet.has(product.id)}
                   isCompared={compareIds.includes(product.id)}
                   onOpen={(id) => navigate(`/product/${id}`)}
+                  onQuickView={setQuickViewProduct}
                   onAddToCart={(p) => addToCart(p, 1)}
                   onToggleWishlist={toggleWishlist}
                   onToggleCompare={toggleCompare}
@@ -713,6 +942,7 @@ export function HomePage() {
                   isWishlisted={wishSet.has(product.id)}
                   isCompared={compareIds.includes(product.id)}
                   onOpen={(id) => navigate(`/product/${id}`)}
+                  onQuickView={setQuickViewProduct}
                   onAddToCart={(p) => addToCart(p, 1)}
                   onToggleWishlist={toggleWishlist}
                   onToggleCompare={toggleCompare}
@@ -748,9 +978,10 @@ export function HomePage() {
               <button
                 type="button"
                 onClick={() => navigate('/shop')}
-                className="text-xs sm:text-sm font-semibold text-[#1E3A8A] dark:text-blue-400 hover:text-[#F97316] cursor-pointer"
+                className="group inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-[#1E3A8A] dark:text-blue-400 hover:text-[#F97316] whitespace-nowrap cursor-pointer"
               >
-                Explore all →
+                <span>Explore all</span>
+                <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
               </button>
             </div>
           </div>
@@ -766,6 +997,7 @@ export function HomePage() {
                     isWishlisted={wishSet.has(product.id)}
                     isCompared={compareIds.includes(product.id)}
                     onOpen={(id) => navigate(`/product/${id}`)}
+                    onQuickView={setQuickViewProduct}
                     onAddToCart={(p) => addToCart(p, 1)}
                     onToggleWishlist={toggleWishlist}
                     onToggleCompare={toggleCompare}
@@ -805,6 +1037,10 @@ export function HomePage() {
           </div>
         </div>
       </section>
+      <QuickViewModal
+        product={quickViewProduct}
+        onClose={() => setQuickViewProduct(null)}
+      />
     </div>
   );
 }

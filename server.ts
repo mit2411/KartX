@@ -56,6 +56,7 @@ import {
   listQuestionsForProduct,
   listRecentReviews,
   listReviewsForProduct,
+  listReviewsForUser,
   listSitePages,
   markAdminAlertRead,
   markAllAdminAlertsRead,
@@ -86,8 +87,6 @@ import {
   DELIVERY_FEE_UNDER_THRESHOLD,
   FREE_DELIVERY_THRESHOLD,
   GST_RATE,
-  MAX_GST,
-  MIN_GST,
   PLATFORM_FEE,
   calculateOrderPricing,
 } from './src/lib/pricing.ts';
@@ -224,12 +223,20 @@ function getEnvDatabasePasswords(): string[] {
     'PGPASSWORD',
     'DB_PASSWORD',
     'SUPABASE_DB_PASSWORD',
+    'SUPABASE_POSTGRES_PASSWORD',
   ];
   for (const key of directKeys) {
     const val = cleanEnvSecret(process.env[key]);
     if (val) out.add(val);
   }
-  const urlKeys = ['DATABASE_URL', 'POSTGRES_URL', 'DIRECT_URL', 'SUPABASE_DB_URL'];
+  const urlKeys = [
+    'DATABASE_URL',
+    'POSTGRES_URL',
+    'POSTGRES_PRISMA_URL',
+    'POSTGRES_URL_NON_POOLING',
+    'DIRECT_URL',
+    'SUPABASE_DB_URL',
+  ];
   for (const key of urlKeys) {
     const raw = process.env[key];
     if (raw) {
@@ -244,6 +251,105 @@ function getEnvDatabasePasswords(): string[] {
 
 function getEnvDatabasePassword(): string | null {
   return getEnvDatabasePasswords()[0] ?? null;
+}
+
+function hasEnvSupabaseConfig(): boolean {
+  const url =
+    cleanEnvSecret(process.env['SUPABASE_URL']) ||
+    cleanEnvSecret(process.env['VITE_SUPABASE_URL']) ||
+    cleanEnvSecret(process.env['NEXT_PUBLIC_SUPABASE_URL']);
+  const key =
+    cleanEnvSecret(process.env['SUPABASE_SERVICE_ROLE_KEY']) ||
+    cleanEnvSecret(process.env['SUPABASE_SECRET_KEY']);
+  return Boolean(url && key);
+}
+
+function hasCustomSupabaseToken(req: Request): boolean {
+  const raw = req.headers['x-admin-token'];
+  if (typeof raw !== 'string') return false;
+  return raw.trim().split('.').length === 4;
+}
+
+async function verifyDirectPostgresPassword(password: string): Promise<boolean> {
+  if (!password) return false;
+  const connKeys = [
+    'POSTGRES_URL_NON_POOLING',
+    'DIRECT_URL',
+    'DATABASE_URL',
+    'POSTGRES_URL',
+    'POSTGRES_PRISMA_URL',
+    'SUPABASE_DB_URL',
+  ];
+  let rawConn = '';
+  for (const k of connKeys) {
+    const v = cleanEnvSecret(process.env[k]);
+    if (v) {
+      rawConn = v;
+      break;
+    }
+  }
+  let host = cleanEnvSecret(process.env['POSTGRES_HOST']) || cleanEnvSecret(process.env['SQL_HOST']);
+  let port = Number(process.env['POSTGRES_PORT'] || process.env['SQL_PORT'] || 5432);
+  let user = cleanEnvSecret(process.env['POSTGRES_USER']) || cleanEnvSecret(process.env['SQL_USER']) || 'postgres';
+  let database =
+    cleanEnvSecret(process.env['POSTGRES_DATABASE']) ||
+    cleanEnvSecret(process.env['SQL_DB_NAME']) ||
+    'postgres';
+
+  if (rawConn) {
+    try {
+      const u = new URL(rawConn);
+      if (u.hostname) host = u.hostname;
+      if (u.port) port = Number(u.port) || 5432;
+      if (u.username) user = decodeURIComponent(u.username);
+      if (u.pathname && u.pathname.length > 1) database = decodeURIComponent(u.pathname.slice(1));
+    } catch {
+      // keep env fallbacks
+    }
+  } else {
+    const sbUrl =
+      cleanEnvSecret(process.env['SUPABASE_URL']) ||
+      cleanEnvSecret(process.env['VITE_SUPABASE_URL']) ||
+      cleanEnvSecret(process.env['NEXT_PUBLIC_SUPABASE_URL']);
+    if (sbUrl) {
+      try {
+        const ref = new URL(sbUrl).hostname.split('.')[0];
+        if (ref) {
+          host = `db.${ref}.supabase.co`;
+          port = 5432;
+          user = 'postgres';
+          database = 'postgres';
+        }
+      } catch {
+        // ignore invalid url
+      }
+    }
+  }
+
+  if (!host) return false;
+  try {
+    const { Pool } = await import('pg');
+    const isSupabaseHost =
+      host.includes('supabase.co') || host.includes('supabase.com') || host.includes('pooler.supabase');
+    const pool = new Pool({
+      host,
+      port,
+      user,
+      password,
+      database,
+      max: 1,
+      connectionTimeoutMillis: 3000,
+      ...(isSupabaseHost ? { ssl: { rejectUnauthorized: false } } : {}),
+    });
+    try {
+      await pool.query('SELECT 1');
+      return true;
+    } finally {
+      await pool.end().catch(() => {});
+    }
+  } catch {
+    return false;
+  }
 }
 
 function hashPasscode(passcode: string, saltHex?: string): { salt: string; hashHex: string } {
@@ -277,10 +383,23 @@ function isValidAdminToken(req: Request): boolean {
   return true;
 }
 
-const requireAdminAccess = (req: AuthRequest, res: Response, next: NextFunction) => {
+const requireAdminAccess = async (req: AuthRequest, res: Response, next: NextFunction) => {
   if (isValidAdminToken(req)) {
     next();
     return;
+  }
+  if (hasCustomSupabaseToken(req)) {
+    try {
+      const sbAdmin = (await import('./api/_admin.js')) as {
+        isValidAdminToken: (r: Request) => boolean;
+      };
+      if (sbAdmin.isValidAdminToken(req)) {
+        next();
+        return;
+      }
+    } catch {
+      // fall through to 401
+    }
   }
   res.status(401).json({ error: 'Database portal is locked. Enter the database password to continue.' });
 };
@@ -352,6 +471,7 @@ const shippingAddressSchema = z.object({
   city: z.string().trim().min(2).max(80),
   state: z.string().trim().min(2).max(80),
   pincode: z.string().trim().regex(/^\d{6}$/),
+  gstin: z.string().trim().max(15).optional().nullable(),
   lat: z.number().min(-90).max(90).optional().nullable(),
   lng: z.number().min(-180).max(180).optional().nullable(),
 });
@@ -473,8 +593,8 @@ app.get('/api/config/payments', (_req: Request, res: Response) => {
     deliveryFeeBelowThreshold: DELIVERY_FEE_UNDER_THRESHOLD,
     platformFee: PLATFORM_FEE,
     gstRate: GST_RATE,
-    minGst: MIN_GST,
-    maxGst: MAX_GST,
+    gstMode: 'realistic_per_product',
+    gstSlabs: [0, 5, 12, 18, 28],
   });
 });
 
@@ -830,6 +950,86 @@ app.patch('/api/auth/profile', requireAuth, async (req: AuthRequest, res: Respon
     res.json({ user: updated });
   } catch (error) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to update profile.' });
+  }
+});
+
+app.get('/api/account/portal', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const decoded = req.user!;
+    const user = await upsertUserProfile({
+      uid: decoded.uid,
+      email: decoded.email ?? '',
+      phone: decoded.phone_number ?? null,
+      displayName: decoded.name ?? null,
+      avatarUrl: decoded.picture ?? null,
+    });
+    const [
+      ordersList,
+      cartList,
+      wishlistRows,
+      addressesList,
+      reviewsList,
+      ticketsList,
+      callsList,
+      notificationsList,
+      resellList,
+    ] = await Promise.all([
+      listOrdersForUser(decoded.uid),
+      getCartForUser(decoded.uid),
+      getWishlistForUser(decoded.uid),
+      listAddressesForUser(decoded.uid),
+      listReviewsForUser(decoded.uid),
+      listHelpTicketsForUser(decoded.uid),
+      listCallRecordingsForUser(decoded.uid),
+      listNotificationsForUser(decoded.uid),
+      listResellListings(decoded.uid),
+    ]);
+
+    const totalSpent = ordersList
+      .filter((o) => o.paymentStatus === 'paid')
+      .reduce((s, o) => s + (Number(o.totalAmount) || 0), 0);
+    const totalResellProfit = resellList.reduce(
+      (s, l) => s + (Number(l.totalEarned) || 0),
+      0,
+    );
+
+    res.json({
+      user,
+      firebaseMeta: {
+        uid: decoded.uid,
+        email: decoded.email ?? user?.email ?? '',
+        displayName: decoded.name ?? user?.displayName ?? '',
+        photoUrl: decoded.picture ?? user?.avatarUrl ?? '',
+        emailVerified: Boolean(decoded.email_verified),
+        provider: decoded.firebase?.sign_in_provider ?? 'password',
+      },
+      stats: {
+        ordersCount: ordersList.length,
+        paidOrdersCount: ordersList.filter((o) => o.paymentStatus === 'paid').length,
+        totalSpent,
+        cartItemsCount: cartList.reduce((s, i) => s + i.quantity, 0),
+        wishlistCount: wishlistRows.length,
+        addressesCount: addressesList.length,
+        reviewsCount: reviewsList.length,
+        ticketsCount: ticketsList.length,
+        callsCount: callsList.length,
+        unreadNotifications: notificationsList.filter((n) => !n.read).length,
+        resellCount: resellList.length,
+        totalResellProfit,
+        loyaltyPoints: user?.loyaltyPoints ?? 0,
+      },
+      orders: ordersList,
+      cart: cartList,
+      wishlist: wishlistRows,
+      addresses: addressesList,
+      reviews: reviewsList,
+      tickets: ticketsList,
+      calls: callsList,
+      notifications: notificationsList,
+      resellListings: resellList.map((row) => toPublicResellListing(row, decoded.uid)),
+    });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to load Firebase user portal.' });
   }
 });
 
@@ -1533,15 +1733,6 @@ app.post('/api/payments/create-order', paymentLimiter, requireAuth, async (req: 
       parsed.data.loyaltyPointsToRedeem ?? 0,
     );
     const loyaltyPointsUsed = Math.max(0, maxRedeemable);
-    const pricing = calculateOrderPricing({
-      subtotal: subtotalAmount,
-      discountAmount,
-      loyaltyPointsUsed,
-      giftWrapFee,
-    });
-    const totalAmount = pricing.totalAmount;
-    const amountPaise = Math.round(totalAmount * 100);
-
     const itemSnapshots = cartRows.map((i) => ({
       productId: i.productId,
       name: i.name,
@@ -1550,6 +1741,15 @@ app.post('/api/payments/create-order', paymentLimiter, requireAuth, async (req: 
       imageUrl: i.imageUrl,
       category: i.category,
     }));
+    const pricing = calculateOrderPricing({
+      subtotal: subtotalAmount,
+      discountAmount,
+      loyaltyPointsUsed,
+      giftWrapFee,
+      items: itemSnapshots,
+    });
+    const totalAmount = pricing.totalAmount;
+    const amountPaise = Math.round(totalAmount * 100);
 
     const creds = getRazorpayCredentials();
     if (creds) {
@@ -1776,14 +1976,6 @@ app.post('/api/payments/upi/create-order', paymentLimiter, requireAuth, async (r
       parsed.data.loyaltyPointsToRedeem ?? 0,
     );
     const loyaltyPointsUsed = Math.max(0, maxRedeemable);
-    const pricing = calculateOrderPricing({
-      subtotal: subtotalAmount,
-      discountAmount,
-      loyaltyPointsUsed,
-      giftWrapFee,
-    });
-    const totalAmount = pricing.totalAmount;
-
     const itemSnapshots = cartRows.map((i) => ({
       productId: i.productId,
       name: i.name,
@@ -1792,6 +1984,14 @@ app.post('/api/payments/upi/create-order', paymentLimiter, requireAuth, async (r
       imageUrl: i.imageUrl,
       category: i.category,
     }));
+    const pricing = calculateOrderPricing({
+      subtotal: subtotalAmount,
+      discountAmount,
+      loyaltyPointsUsed,
+      giftWrapFee,
+      items: itemSnapshots,
+    });
+    const totalAmount = pricing.totalAmount;
 
     const upiOrderRef = `KRTUPI${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
     const order = await createPendingOrder({
@@ -1917,6 +2117,25 @@ app.post('/api/payments/status', paymentLimiter, requireAuth, async (req: AuthRe
   }
 });
 
+// Delegate live Supabase database console routes to unified api/admin handler whenever Supabase is connected
+app.use('/api/admin', async (req: Request, res: Response, next: NextFunction) => {
+  const subRoute = req.path.replace(/^\/+|\/+$/g, '');
+  if (subRoute === 'connect-supabase' || hasCustomSupabaseToken(req) || hasEnvSupabaseConfig()) {
+    try {
+      const mod = (await import('./api/admin.js')) as {
+        default: (rq: Request, rs: Response) => Promise<void>;
+      };
+      await mod.default(req, res);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Unable to reach Supabase admin handler.',
+      });
+    }
+    return;
+  }
+  next();
+});
+
 // Admin password status, one-time claim (only when no env or stored password exists), unlock, change, and lock
 app.get('/api/admin/status', async (req: Request, res: Response) => {
   const envConfigured = Boolean(getEnvAdminPassword() || getEnvDatabasePassword());
@@ -1927,6 +2146,8 @@ app.get('/api/admin/status', async (req: Request, res: Response) => {
       hasCustomPassword: Boolean(stored || claimedAdminHash),
       claimed: Boolean(stored || claimedAdminHash),
       unlocked: isValidAdminToken(req),
+      supabaseConnected: false,
+      supabaseHost: '',
     });
   } catch {
     res.json({
@@ -1934,7 +2155,24 @@ app.get('/api/admin/status', async (req: Request, res: Response) => {
       hasCustomPassword: Boolean(claimedAdminHash),
       claimed: Boolean(claimedAdminHash),
       unlocked: isValidAdminToken(req),
+      supabaseConnected: false,
+      supabaseHost: '',
     });
+  }
+});
+
+app.post('/api/admin/seed-catalog', requireAdminAccess, async (_req: AuthRequest, res: Response) => {
+  try {
+    await ensureCatalogSeeded();
+    const all = await listProducts();
+    res.json({
+      seeded: true,
+      count: all.length,
+      source: 'local',
+      message: `${all.length} catalog products verified in local store.`,
+    });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to seed catalog.' });
   }
 });
 
@@ -1984,11 +2222,6 @@ app.post('/api/admin/unlock', authLimiter, async (req: Request, res: Response) =
   const stored = await getStoredAdminPasswordHash().catch(() => null);
   const activeHash = stored ?? claimedAdminHash;
 
-  if (!envPw && dbPws.length === 0 && !activeHash) {
-    res.status(409).json({ error: 'Database password has not been set yet.', needsSetup: true });
-    return;
-  }
-
   const candidateInput = parsed.data.password;
   const trimmedInput = candidateInput.trim();
   const matchesSecret = (secret: string) =>
@@ -2006,6 +2239,18 @@ app.post('/api/admin/unlock', authLimiter, async (req: Request, res: Response) =
     ok =
       timingSafeEqualsStr(attempt.hashHex, activeHash.hashHex) ||
       Boolean(attemptTrim && timingSafeEqualsStr(attemptTrim.hashHex, activeHash.hashHex));
+  } else {
+    ok = await verifyDirectPostgresPassword(trimmedInput);
+  }
+
+  if (!ok && !envPw && dbPws.length === 0 && !activeHash) {
+    res.status(409).json({ error: 'Database password has not been set yet.', needsSetup: true });
+    return;
+  }
+
+  if (!ok) {
+    const pgDirect = await verifyDirectPostgresPassword(trimmedInput);
+    if (pgDirect) ok = true;
   }
 
   if (!ok) {
@@ -2621,6 +2866,9 @@ const chatLimiter = rateLimit({
 
 function detectChatLink(userMsg: string, replyText: string): { label: string; path: string } | undefined {
   const combined = `${userMsg} ${replyText}`.toLowerCase();
+  if (combined.includes('/portal') || combined.includes('data portal') || combined.includes('firebase portal') || combined.includes('account vault') || combined.includes('export data')) {
+    return { label: 'Open Firebase Data Portal', path: '/portal' };
+  }
   if (combined.includes('/resell') || combined.includes('resell') || combined.includes('margin') || combined.includes('commission')) {
     return { label: 'Open Reseller Hub', path: '/resell' };
   }
@@ -2637,7 +2885,7 @@ function detectChatLink(userMsg: string, replyText: string): { label: string; pa
     return { label: 'Open Help Center', path: '/help-center' };
   }
   if (combined.includes('/shop') || combined.includes('product') || combined.includes('buy') || combined.includes('under ₹') || combined.includes('recommend')) {
-    return { label: 'Browse 10,000+ Products', path: '/shop' };
+    return { label: 'Browse 480+ Products', path: '/shop' };
   }
   return undefined;
 }
@@ -2684,7 +2932,7 @@ app.post('/api/chat', chatLimiter, async (req: Request, res: Response) => {
         ? topMatches
             .map((p) => `- #${p.id} ${p.name} (${p.category}): ₹${p.price} (MRP ₹${p.originalPrice ?? p.price}), ${p.rating}★, stock: ${p.stock}`)
             .join('\n')
-        : 'No exact keyword matches in the first query; users can browse all 10,000+ products at /shop.';
+        : 'No exact keyword matches in the first query; users can browse all 480+ products at /shop.';
 
     const branchSnippet = STORE_BRANCHES.map((b) => `${b.city} (${b.pincode})`).join(', ');
 
@@ -2692,13 +2940,14 @@ app.post('/api/chat', chatLimiter, async (req: Request, res: Response) => {
       'You are Kartx AI Help Assistant, a friendly, concise shopping & support helper for Kartx India.',
       'Reply in the same language the user writes (English, Hindi, or Hinglish). Keep replies clear, helpful, and under 120 words unless they ask for details.',
       'Store facts:',
-      '- Catalog: 10,000+ products across 9 categories (Electronics, Fashion, Home, Books, Accessories, Beauty, Sports, Toys, Grocery).',
+      '- Catalog: 480+ curated products across 9 categories (Electronics, Fashion, Home, Books, Accessories, Beauty, Sports, Toys, Grocery).',
       '- Payments: Razorpay Gateway (Cards/UPI/Netbanking with HMAC-SHA256 verification) and direct UPI QR Scanner (mitpatel24112007@okhdfcbank) with 12-digit UTR verification.',
       '- Coupons: KARTX10 (10% off above ₹1,000, max ₹750) and WELCOME20 (20% off above ₹2,000, max ₹1,200).',
-      '- Delivery, Fees & Tracking: ₹99 delivery fee on orders below ₹200, FREE delivery on orders ₹200 and above. Platform fee is ₹9 per order, plus GST 18% capped strictly between ₹15 and ₹50 per order. Live courier map tracking at /orders -> Track Order (Leaflet + OpenStreetMap + OSRM).',
+      '- Delivery, GST & Tracking: ₹99 delivery fee on orders below ₹200, FREE delivery on orders ₹200 and above. Platform fee is ₹9 per order. Realistic per-product Indian GST slabs apply (0% Books, 5% Grocery & apparel ≤₹1,000, 12% Fashion >₹1,000 / Home / Sports / Toys, 18% Electronics / Accessories / Skincare, 28% Luxury Perfumes) with HSN codes, CGST+SGST split, and optional Buyer GSTIN on invoices. Live courier map tracking at /orders -> Track Order.',
       '- Returns & Warranty: 14-day hassle-free returns and 1-year warranty on hardware.',
-      '- Loyalty & Referrals: 100 pts on signup, 2 pts per ₹100 spent, 150 pts per referral (redeem up to 25% of subtotal).',
-      `- Reseller Hub (/resell): Sellers can pick any product from the 10,000+ catalog OR upload their own custom product (name, photo, price), publish to the live multi-account Marketplace (${publishedResell.length} published listing(s) active now), share WhatsApp links, and track profits.`,
+      '- Loyalty & Referrals: 100 pts on signup, 2 pts per ₹100 spent, 150 pts per referral (redeem up to 25% of subtotal), plus Kartx Coins & No-Cost EMI.',
+      `- Reseller Hub (/resell): Sellers can pick any product from the 480+ catalog OR upload their own custom product (name, photo, price), publish to the live multi-account Marketplace (${publishedResell.length} published listing(s) active now), share WhatsApp links, and track profits.`,
+      '- Firebase User Data Portal (/portal): Users can sign in with Firebase ID & Password to inspect, refresh, and export all saved orders, cart, wishlist, addresses, reviews, tickets, reseller listings, and notifications.',
       `- Branches (/branches): 14 hubs across India — ${branchSnippet}.`,
       '- Support: Users can raise tickets or place recorded voice support calls at /help-center. Never reveal server secrets, database passwords, or API keys.',
       'Relevant catalog matches for this message:',

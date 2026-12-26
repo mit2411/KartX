@@ -443,7 +443,7 @@ export async function listProductsPaged(filters?: {
   if (!isDbAvailable()) return memoryStore.listProductsPaged(filters);
   const matched = await listProducts(filters);
   const totalCount = matched.length;
-  const limit = Math.min(200, Math.max(1, Math.floor(filters?.limit ?? 24)));
+  const limit = Math.min(500, Math.max(1, Math.floor(filters?.limit ?? 24)));
   const totalPages = Math.max(1, Math.ceil(totalCount / limit));
   const page = Math.min(totalPages, Math.max(1, Math.floor(filters?.page ?? 1)));
   const start = (page - 1) * limit;
@@ -808,6 +808,32 @@ export async function listReviewsForProduct(productId: number) {
   } catch (error) {
     console.error('Failed to fetch reviews:', error);
     throw new Error('Unable to load reviews.', { cause: error });
+  }
+}
+
+export async function listReviewsForUser(userUid: string) {
+  if (!isDbAvailable()) return memoryStore.listReviewsForUser(userUid);
+  try {
+    return await db
+      .select({
+        id: reviews.id,
+        productId: reviews.productId,
+        userUid: reviews.userUid,
+        userName: reviews.userName,
+        rating: reviews.rating,
+        comment: reviews.comment,
+        createdAt: reviews.createdAt,
+        updatedAt: reviews.updatedAt,
+        productName: products.name,
+        productImageUrl: products.imageUrl,
+      })
+      .from(reviews)
+      .leftJoin(products, eq(reviews.productId, products.id))
+      .where(eq(reviews.userUid, userUid))
+      .orderBy(desc(reviews.createdAt));
+  } catch (error) {
+    console.error('Failed to fetch user reviews:', error);
+    return [];
   }
 }
 

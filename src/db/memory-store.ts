@@ -627,7 +627,7 @@ export const memoryStore = {
   }) {
     const matched = await memoryStore.listProducts(filters);
     const totalCount = matched.length;
-    const limit = Math.min(200, Math.max(1, Math.floor(filters?.limit ?? 24)));
+    const limit = Math.min(500, Math.max(1, Math.floor(filters?.limit ?? 24)));
     const totalPages = Math.max(1, Math.ceil(totalCount / limit));
     const page = Math.min(totalPages, Math.max(1, Math.floor(filters?.page ?? 1)));
     const start = (page - 1) * limit;
@@ -1059,6 +1059,20 @@ export const memoryStore = {
     return state.reviews
       .filter((r) => r.productId === productId)
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  },
+
+  async listReviewsForUser(userUid: string) {
+    return state.reviews
+      .filter((r) => r.userUid === userUid)
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      .map((r) => {
+        const prod = state.products.find((p) => p.id === r.productId);
+        return {
+          ...r,
+          productName: prod?.name ?? `Product #${r.productId}`,
+          productImageUrl: prod?.imageUrl ?? null,
+        };
+      });
   },
 
   async listRecentReviews() {

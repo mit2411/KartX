@@ -96,15 +96,31 @@ export function OrderConfirmationPage({
             discountAmount: order.discountAmount,
             loyaltyPointsUsed: order.loyaltyPointsUsed,
             giftWrapFee: order.giftWrapFee,
+            items: order.items.map((item) => ({
+              productId: item.productId,
+              name: item.name,
+              category: item.category,
+              price: item.price,
+              quantity: item.quantity,
+            })),
           });
           const deliveryFee = order.deliveryFee ?? computed.deliveryFee;
           const platformFee = order.platformFee ?? computed.platformFee;
           const gstAmount = order.gstAmount ?? computed.gstAmount;
+          const cgstAmount = Math.floor(gstAmount / 2);
+          const sgstAmount = gstAmount - cgstAmount;
           return (
             <div className="p-4 rounded-xl bg-gray-50 dark:bg-slate-800/60 border border-gray-200 dark:border-slate-700 space-y-2 text-xs sm:text-sm">
-              <p className="font-display font-semibold text-[#1F2937] dark:text-white mb-1">
-                GST Tax Invoice Breakdown
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                <p className="font-display font-semibold text-[#1F2937] dark:text-white">
+                  GST Tax Invoice Breakdown
+                </p>
+                {order.shippingAddress?.gstin && (
+                  <span className="px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-950/50 text-[11px] font-mono text-[#1E3A8A] dark:text-blue-300">
+                    Buyer GSTIN: {order.shippingAddress.gstin}
+                  </span>
+                )}
+              </div>
               <div className="flex justify-between text-gray-600 dark:text-slate-300">
                 <span>Subtotal</span>
                 <span className="font-mono tabular-nums">{formatMoney(subtotal, currency)}</span>
@@ -138,8 +154,14 @@ export function OrderConfirmationPage({
                 <span className="font-mono tabular-nums">+{formatMoney(platformFee, currency)}</span>
               </div>
               <div className="flex justify-between text-gray-600 dark:text-slate-300">
-                <span>GST (₹15–₹50)</span>
+                <span>Total GST ({computed.effectiveGstRate}% avg)</span>
                 <span className="font-mono tabular-nums">+{formatMoney(gstAmount, currency)}</span>
+              </div>
+              <div className="rounded-lg bg-white dark:bg-slate-900/70 border border-gray-200/80 dark:border-slate-700/70 px-2.5 py-1.5 flex justify-between text-[11px] text-gray-500 dark:text-slate-400">
+                <span>CGST + SGST Split</span>
+                <span className="font-mono tabular-nums">
+                  {formatMoney(cgstAmount, currency)} + {formatMoney(sgstAmount, currency)}
+                </span>
               </div>
               <div className="pt-2 border-t border-gray-200 dark:border-slate-700 flex justify-between font-bold text-[#1F2937] dark:text-white">
                 <span>Total Paid</span>

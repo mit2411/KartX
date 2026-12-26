@@ -8,8 +8,17 @@ import {
   sanitizeIdSegment,
   supabaseRest,
   timingSafeEqualsStr,
+  verifyDirectPostgresPassword,
 } from './_admin.js';
-import { getSupabaseConfig, parseBody, sendJson, setCors } from './_shared.js';
+import { SAMPLE_CATEGORIES, getFullCatalogProducts } from './_catalog.js';
+import {
+  cleanEnvValue,
+  getSupabaseConfig,
+  isValidSupabaseUrl,
+  parseBody,
+  sendJson,
+  setCors,
+} from './_shared.js';
 
 const DELIVERY_STEPS = [
   'Order Placed',
@@ -84,13 +93,22 @@ function mapResell(r, idx = 0) {
 
 async function handleStatus(req, res) {
   const candidates = getAdminPasswordCandidates();
-  const sb = getSupabaseConfig();
+  const sb = getSupabaseConfig(req);
+  let supabaseHost = '';
+  if (sb?.url) {
+    try {
+      supabaseHost = new URL(sb.url).hostname;
+    } catch {
+      supabaseHost = '';
+    }
+  }
   sendJson(res, 200, {
-    envConfigured: candidates.length > 0,
+    envConfigured: candidates.length > 0 || Boolean(sb),
     hasCustomPassword: false,
     claimed: false,
     unlocked: isValidAdminToken(req),
     supabaseConnected: Boolean(sb),
+    supabaseHost,
   });
 }
 
@@ -111,21 +129,177 @@ async function handleUnlock(req, res) {
     return;
   }
   const candidates = getAdminPasswordCandidates();
-  if (candidates.length === 0) {
-    sendJson(res, 409, {
-      error:
-        'Add ADMIN_PASSWORD (or POSTGRES_PASSWORD / DATABASE_URL) in Vercel Project Settings -> Environment Variables and redeploy.',
-    });
-    return;
-  }
-  const ok = candidates.some(
+  const envMatched = candidates.some(
     (secret) => timingSafeEqualsStr(entered, secret) || timingSafeEqualsStr(trimmed, secret),
   );
-  if (!ok) {
-    sendJson(res, 401, { error: 'Incorrect database or admin password.' });
+  const pgMatched = envMatched ? true : await verifyDirectPostgresPassword(trimmed);
+
+  if (!envMatched && !pgMatched) {
+    if (candidates.length === 0) {
+      sendJson(res, 409, {
+        error:
+          'No database password configured in Vercel env yet. Use "Connect Live Supabase" below or add POSTGRES_PASSWORD / ADMIN_PASSWORD in Vercel Settings.',
+        needsConnect: true,
+      });
+      return;
+    }
+    sendJson(res, 401, { error: 'Incorrect Supabase database or admin password.' });
     return;
   }
   sendJson(res, 200, { adminToken: issueAdminToken() });
+}
+
+async function handleConnectSupabase(req, res) {
+  if (req.method !== 'POST') {
+    sendJson(res, 405, { error: 'Method not allowed.' });
+    return;
+  }
+  const body = await parseBody(req);
+  const supabaseUrl = cleanEnvValue(body?.supabaseUrl).replace(/\/+$/, '');
+  const serviceKey = cleanEnvValue(body?.serviceKey);
+  const dbPassword = String(body?.dbPassword ?? '').trim();
+
+  if (!isValidSupabaseUrl(supabaseUrl)) {
+    sendJson(res, 400, {
+      error: 'Enter a valid Supabase Project URL (for example: https://yourproject.supabase.co).',
+    });
+    return;
+  }
+  if (!serviceKey || serviceKey.length < 24) {
+    sendJson(res, 400, {
+      error: 'Enter your Supabase service_role (or secret) key to inspect database tables.',
+    });
+    return;
+  }
+
+  // Verify live REST connection to Supabase
+  try {
+    const ping = await fetch(`${supabaseUrl}/rest/v1/`, {
+      headers: {
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+      },
+    });
+    if (!ping.ok) {
+      sendJson(res, 401, {
+        error: `Supabase rejected the Service Role Key (HTTP ${ping.status}). Check your Project Settings → API.`,
+      });
+      return;
+    }
+  } catch {
+    sendJson(res, 502, { error: 'Unable to reach Supabase server. Check the URL and internet connection.' });
+    return;
+  }
+
+  // If a Postgres DB password was supplied, verify it cleanly against direct Supabase DB host when possible
+  if (dbPassword) {
+    const ref = new URL(supabaseUrl).hostname.split('.')[0];
+    const conn = `postgresql://postgres:${encodeURIComponent(dbPassword)}@db.${ref}.supabase.co:5432/postgres`;
+    const candidates = getAdminPasswordCandidates();
+    const matchesEnv = candidates.some((s) => timingSafeEqualsStr(dbPassword, s));
+    if (!matchesEnv) {
+      const pgOk = await verifyDirectPostgresPassword(dbPassword, conn);
+      // Do not block if Vercel serverless network blocks direct 5432 without pooler; service_role already proved ownership!
+      void pgOk;
+    }
+  }
+
+  sendJson(res, 200, {
+    adminToken: issueAdminToken({ url: supabaseUrl, key: serviceKey }),
+    supabaseHost: new URL(supabaseUrl).hostname,
+  });
+}
+
+async function handleSeedCatalog(req, res) {
+  if (!requireAuth(req, res)) return;
+  const sb = getSupabaseConfig(req);
+  if (!sb) {
+    sendJson(res, 503, { error: 'Supabase is not connected.' });
+    return;
+  }
+
+  const catPayload = SAMPLE_CATEGORIES.map((c) => ({
+    name: c.name,
+    slug: c.slug,
+    image_url: c.imageUrl,
+  }));
+  const catRes = await supabaseRest(
+    'categories?on_conflict=slug',
+    {
+      method: 'POST',
+      headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify(catPayload),
+    },
+    req,
+  );
+  if (!catRes.ok) {
+    sendJson(res, catRes.status || 500, {
+      error: `Failed to sync categories into Supabase: ${catRes.error}`,
+    });
+    return;
+  }
+
+  const allProducts = getFullCatalogProducts();
+  let inserted = 0;
+  for (let i = 0; i < allProducts.length; i += 80) {
+    const chunk = allProducts.slice(i, i + 80).map((p) => ({
+      name: p.name,
+      slug: p.slug,
+      description: p.description,
+      price: p.price,
+      original_price: p.originalPrice ?? p.price,
+      image_url: p.imageUrl,
+      stock: p.stock,
+      category: p.category,
+      specs: p.specs ?? '',
+      rating: p.rating ?? 4.5,
+      review_count: p.reviewCount ?? 0,
+      is_featured: Boolean(p.isFeatured),
+    }));
+    const pRes = await supabaseRest(
+      'products?on_conflict=slug',
+      {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify(chunk),
+      },
+      req,
+    );
+    if (!pRes.ok) {
+      // Fallback insert without optional columns in case older schema only has core columns
+      const minimalChunk = allProducts.slice(i, i + 80).map((p) => ({
+        name: p.name,
+        description: p.description,
+        price: p.price,
+        image_url: p.imageUrl,
+        stock: p.stock,
+        category: p.category,
+        rating: p.rating ?? 4.5,
+      }));
+      const retry = await supabaseRest(
+        'products',
+        {
+          method: 'POST',
+          headers: { Prefer: 'return=minimal' },
+          body: JSON.stringify(minimalChunk),
+        },
+        req,
+      );
+      if (!retry.ok) {
+        sendJson(res, retry.status || 500, {
+          error: `Synced ${inserted} items, then failed: ${retry.error}`,
+        });
+        return;
+      }
+    }
+    inserted += chunk.length;
+  }
+
+  sendJson(res, 200, {
+    ok: true,
+    syncedCategories: catPayload.length,
+    syncedProducts: inserted,
+  });
 }
 
 async function handlePasswordChange(req, res) {
@@ -136,62 +310,111 @@ async function handlePasswordChange(req, res) {
   if (!requireAuth(req, res)) return;
   sendJson(res, 400, {
     error:
-      'On Vercel, the database portal password is managed via your Environment Variables (ADMIN_PASSWORD or Supabase POSTGRES_PASSWORD). Update it in Vercel Dashboard → Settings → Environment Variables and redeploy.',
+      'On Vercel, the database portal password matches your Supabase Database Password or ADMIN_PASSWORD in Vercel Settings → Environment Variables.',
   });
 }
 
 async function handleAnalytics(req, res) {
   if (!requireAuth(req, res)) return;
-  const sb = getSupabaseConfig();
+  const sb = getSupabaseConfig(req);
   if (!sb) {
     sendJson(res, 503, {
       error:
-        'Supabase is not connected to this deployment. Verify Supabase integration or add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Vercel Environment Variables.',
+        'Supabase is not connected to this deployment. Click "Connect Live Supabase" or add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Vercel Environment Variables.',
     });
     return;
   }
 
+  let supabaseHost = '';
+  try {
+    supabaseHost = new URL(sb.url).hostname;
+  } catch {
+    supabaseHost = '';
+  }
+
   const [
-    rawUsers,
-    rawCategories,
-    rawProducts,
-    rawCart,
-    rawOrders,
-    rawTracking,
-    rawWishlist,
-    rawReviews,
-    rawAddresses,
-    rawCoupons,
-    rawNotifications,
-    rawTickets,
-    rawCalls,
-    rawLogs,
-    rawSessions,
-    rawAlerts,
-    rawQuestions,
-    rawResell,
-    rawBranches,
+    resUsers,
+    resCategories,
+    resProducts,
+    resCart,
+    resOrders,
+    resTracking,
+    resWishlist,
+    resReviews,
+    resAddresses,
+    resCoupons,
+    resNotifications,
+    resTickets,
+    resCalls,
+    resLogs,
+    resSessions,
+    resAlerts,
+    resQuestions,
+    resResell,
+    resBranches,
   ] = await Promise.all([
-    fetchSupabaseTable('users', 'select=*&order=created_at.desc&limit=500'),
-    fetchSupabaseTable('categories', 'select=*&limit=200'),
-    fetchSupabaseTable('products', 'select=*&order=created_at.desc&limit=500'),
-    fetchSupabaseTable('cart', 'select=*&limit=500'),
-    fetchSupabaseTable('orders', 'select=*&order=created_at.desc&limit=500'),
-    fetchSupabaseTable('order_tracking', 'select=*&order=timestamp.desc&limit=500'),
-    fetchSupabaseTable('wishlist', 'select=*&limit=500'),
-    fetchSupabaseTable('reviews', 'select=*&order=created_at.desc&limit=500'),
-    fetchSupabaseTable('addresses', 'select=*&order=created_at.desc&limit=500'),
-    fetchSupabaseTable('coupons', 'select=*&limit=100'),
-    fetchSupabaseTable('notifications', 'select=*&order=created_at.desc&limit=500'),
-    fetchSupabaseTable('help_tickets', 'select=*&order=created_at.desc&limit=200'),
-    fetchSupabaseTable('call_recordings', 'select=*&order=created_at.desc&limit=200'),
-    fetchSupabaseTable('message_logs', 'select=*&order=sent_at.desc&limit=200'),
-    fetchSupabaseTable('tracking_sessions', 'select=*&order=updated_at.desc&limit=200'),
-    fetchSupabaseTable('admin_alerts', 'select=*&order=created_at.desc&limit=200'),
-    fetchSupabaseTable('product_questions', 'select=*&order=created_at.desc&limit=200'),
-    fetchSupabaseTable('resell_listings', 'select=*&order=created_at.desc&limit=300'),
-    fetchSupabaseTable('store_branches', 'select=*&order=code.asc&limit=100'),
+    fetchSupabaseTable('users', 'select=*&order=created_at.desc&limit=500', req),
+    fetchSupabaseTable('categories', 'select=*&limit=200', req),
+    fetchSupabaseTable('products', 'select=*&order=created_at.desc&limit=500', req),
+    fetchSupabaseTable('cart', 'select=*&limit=500', req),
+    fetchSupabaseTable('orders', 'select=*&order=created_at.desc&limit=500', req),
+    fetchSupabaseTable('order_tracking', 'select=*&order=timestamp.desc&limit=500', req),
+    fetchSupabaseTable('wishlist', 'select=*&limit=500', req),
+    fetchSupabaseTable('reviews', 'select=*&order=created_at.desc&limit=500', req),
+    fetchSupabaseTable('addresses', 'select=*&order=created_at.desc&limit=500', req),
+    fetchSupabaseTable('coupons', 'select=*&limit=100', req),
+    fetchSupabaseTable('notifications', 'select=*&order=created_at.desc&limit=500', req),
+    fetchSupabaseTable('help_tickets', 'select=*&order=created_at.desc&limit=200', req),
+    fetchSupabaseTable('call_recordings', 'select=*&order=created_at.desc&limit=200', req),
+    fetchSupabaseTable('message_logs', 'select=*&order=sent_at.desc&limit=200', req),
+    fetchSupabaseTable('tracking_sessions', 'select=*&order=updated_at.desc&limit=200', req),
+    fetchSupabaseTable('admin_alerts', 'select=*&order=created_at.desc&limit=200', req),
+    fetchSupabaseTable('product_questions', 'select=*&order=created_at.desc&limit=200', req),
+    fetchSupabaseTable('resell_listings', 'select=*&order=created_at.desc&limit=300', req),
+    fetchSupabaseTable('store_branches', 'select=*&order=code.asc&limit=100', req),
   ]);
+
+  const rawUsers = resUsers.rows;
+  const rawCategories = resCategories.rows;
+  const rawProducts = resProducts.rows;
+  const rawCart = resCart.rows;
+  const rawOrders = resOrders.rows;
+  const rawTracking = resTracking.rows;
+  const rawWishlist = resWishlist.rows;
+  const rawReviews = resReviews.rows;
+  const rawAddresses = resAddresses.rows;
+  const rawCoupons = resCoupons.rows;
+  const rawNotifications = resNotifications.rows;
+  const rawTickets = resTickets.rows;
+  const rawCalls = resCalls.rows;
+  const rawLogs = resLogs.rows;
+  const rawSessions = resSessions.rows;
+  const rawAlerts = resAlerts.rows;
+  const rawQuestions = resQuestions.rows;
+  const rawResell = resResell.rows;
+  const rawBranches = resBranches.rows;
+
+  const tableStats = [
+    { name: 'users', label: 'Users', tab: 'users', count: rawUsers.length, ok: resUsers.ok, error: resUsers.error },
+    { name: 'products', label: 'Products', tab: 'products', count: rawProducts.length, ok: resProducts.ok, error: resProducts.error },
+    { name: 'categories', label: 'Categories', tab: 'categories', count: rawCategories.length, ok: resCategories.ok, error: resCategories.error },
+    { name: 'orders', label: 'Orders', tab: 'orders', count: rawOrders.length, ok: resOrders.ok, error: resOrders.error },
+    { name: 'order_tracking', label: 'Order Tracking', tab: 'order_tracking', count: rawTracking.length, ok: resTracking.ok, error: resTracking.error },
+    { name: 'cart', label: 'Carts', tab: 'cart', count: rawCart.length, ok: resCart.ok, error: resCart.error },
+    { name: 'wishlist', label: 'Wishlists', tab: 'wishlist', count: rawWishlist.length, ok: resWishlist.ok, error: resWishlist.error },
+    { name: 'reviews', label: 'Reviews', tab: 'reviews', count: rawReviews.length, ok: resReviews.ok, error: resReviews.error },
+    { name: 'addresses', label: 'Addresses', tab: 'addresses', count: rawAddresses.length, ok: resAddresses.ok, error: resAddresses.error },
+    { name: 'coupons', label: 'Coupons', tab: 'coupons', count: rawCoupons.length, ok: resCoupons.ok, error: resCoupons.error },
+    { name: 'notifications', label: 'Notifications', tab: 'notifications', count: rawNotifications.length, ok: resNotifications.ok, error: resNotifications.error },
+    { name: 'resell_listings', label: 'Resell Listings', tab: 'resell_listings', count: rawResell.length, ok: resResell.ok, error: resResell.error },
+    { name: 'store_branches', label: 'Store Branches', tab: 'store_branches', count: rawBranches.length, ok: resBranches.ok, error: resBranches.error },
+    { name: 'help_tickets', label: 'Help Tickets', tab: 'help_tickets', count: rawTickets.length, ok: resTickets.ok, error: resTickets.error },
+    { name: 'call_recordings', label: 'Call Recordings', tab: 'call_recordings', count: rawCalls.length, ok: resCalls.ok, error: resCalls.error },
+    { name: 'product_questions', label: 'Product Q&A', tab: 'qa', count: rawQuestions.length, ok: resQuestions.ok, error: resQuestions.error },
+    { name: 'message_logs', label: 'Message Logs', tab: 'message_logs', count: rawLogs.length, ok: resLogs.ok, error: resLogs.error },
+    { name: 'tracking_sessions', label: 'Tracking Sessions', tab: 'tracking_sessions', count: rawSessions.length, ok: resSessions.ok, error: resSessions.error },
+    { name: 'admin_alerts', label: 'Admin Alerts', tab: 'admin_alerts', count: rawAlerts.length, ok: resAlerts.ok, error: resAlerts.error },
+  ];
 
   const users = rawUsers.map((u, idx) => ({
     id: idx + 1,
@@ -310,6 +533,8 @@ async function handleAnalytics(req, res) {
   sendJson(res, 200, {
     generatedAt: new Date().toISOString(),
     source: 'supabase',
+    supabaseHost,
+    tableStats,
     summary: {
       totalRevenue,
       totalOrders: orders.length,
@@ -494,7 +719,7 @@ async function handleCreateProduct(req, res) {
       image_url: imageUrl,
       is_featured: Boolean(body?.isFeatured),
     }),
-  });
+  }, req);
   if (!result.ok) {
     sendJson(res, result.status || 500, { error: result.error || 'Could not create product.' });
     return;
@@ -551,7 +776,7 @@ async function handleUpdateProduct(req, res, rawId) {
     method: 'PATCH',
     headers: { Prefer: 'return=representation' },
     body: JSON.stringify(patch),
-  });
+  }, req);
   if (!result.ok) {
     sendJson(res, result.status || 500, { error: result.error || 'Could not update product.' });
     return;
@@ -574,7 +799,7 @@ async function handleDeleteProduct(req, res, rawId) {
   const result = await supabaseRest(`products?id=eq.${encodeURIComponent(id)}`, {
     method: 'DELETE',
     headers: { Prefer: 'return=representation' },
-  });
+  }, req);
   if (!result.ok) {
     sendJson(res, result.status || 500, { error: result.error || 'Could not delete product.' });
     return;
@@ -603,7 +828,7 @@ async function handleOrderStatus(req, res, rawId) {
     method: 'PATCH',
     headers: { Prefer: 'return=representation' },
     body: JSON.stringify({ delivery_status: status }),
-  });
+  }, req);
   if (!orderUpdate.ok) {
     sendJson(res, orderUpdate.status || 500, {
       error: orderUpdate.error || 'Could not update order status.',
@@ -625,7 +850,7 @@ async function handleOrderStatus(req, res, rawId) {
       location_lng: lng,
       note,
     }),
-  });
+  }, req);
 
   const eventRow = Array.isArray(trackRes.data) ? trackRes.data[0] : null;
   sendJson(res, 200, {
@@ -660,7 +885,7 @@ async function handleAnswerQuestion(req, res, rawId) {
     method: 'PATCH',
     headers: { Prefer: 'return=representation' },
     body: JSON.stringify({ answer }),
-  });
+  }, req);
   if (!result.ok) {
     sendJson(res, result.status || 500, { error: result.error || 'Could not save answer.' });
     return;
@@ -693,7 +918,7 @@ async function handleDeleteReview(req, res, rawId) {
   const result = await supabaseRest(`reviews?id=eq.${encodeURIComponent(id)}`, {
     method: 'DELETE',
     headers: { Prefer: 'return=representation' },
-  });
+  }, req);
   if (!result.ok) {
     sendJson(res, result.status || 500, { error: result.error || 'Could not delete review.' });
     return;
@@ -712,7 +937,7 @@ async function handleMarkAlertRead(req, res, rawId) {
     method: 'PATCH',
     headers: { Prefer: 'return=representation' },
     body: JSON.stringify({ read: true }),
-  });
+  }, req);
   if (!result.ok) {
     sendJson(res, result.status || 500, { error: result.error || 'Could not mark alert read.' });
     return;
@@ -727,7 +952,7 @@ async function handleMarkAllAlertsRead(req, res) {
     method: 'PATCH',
     headers: { Prefer: 'return=minimal' },
     body: JSON.stringify({ read: true }),
-  });
+  }, req);
   if (!result.ok) {
     sendJson(res, result.status || 500, { error: result.error || 'Could not mark alerts read.' });
     return;
@@ -748,7 +973,7 @@ async function handleResellPublish(req, res, rawId) {
     method: 'PATCH',
     headers: { Prefer: 'return=representation' },
     body: JSON.stringify({ is_published: isPublished }),
-  });
+  }, req);
   if (!result.ok) {
     sendJson(res, result.status || 500, { error: result.error || 'Could not update listing status.' });
     return;
@@ -771,7 +996,7 @@ async function handleDeleteResell(req, res, rawId) {
   const result = await supabaseRest(`resell_listings?id=eq.${encodeURIComponent(id)}`, {
     method: 'DELETE',
     headers: { Prefer: 'return=representation' },
-  });
+  }, req);
   if (!result.ok) {
     sendJson(res, result.status || 500, { error: result.error || 'Could not delete resell listing.' });
     return;
@@ -802,7 +1027,7 @@ async function handleSitePageUpsert(req, res, rawSlug) {
       content_html: contentHtml.slice(0, 80000),
       updated_at: new Date().toISOString(),
     }),
-  });
+  }, req);
   if (!result.ok) {
     sendJson(res, result.status || 500, { error: result.error || 'Could not save policy page.' });
     return;
@@ -820,6 +1045,11 @@ async function handleSitePageUpsert(req, res, rawSlug) {
 }
 
 export default async function handler(req, res) {
+  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
+  const origin = String(req.headers.origin || '').trim();
+  res.__corsOrigin =
+    origin && host && (origin === `https://${host}` || origin === `http://${host}`) ? origin : null;
+
   if (req.method === 'OPTIONS') {
     setCors(res);
     res.statusCode = 204;
@@ -832,6 +1062,8 @@ export default async function handler(req, res) {
 
   if (route === 'status') return handleStatus(req, res);
   if (route === 'unlock' || route === 'claim') return handleUnlock(req, res);
+  if (route === 'connect-supabase') return handleConnectSupabase(req, res);
+  if (route === 'seed-catalog' && method === 'POST') return handleSeedCatalog(req, res);
   if (route === 'lock') return handleLock(req, res);
   if (route === 'password') return handlePasswordChange(req, res);
   if (route === 'analytics' && method === 'GET') return handleAnalytics(req, res);

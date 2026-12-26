@@ -7,6 +7,7 @@ import {
   LayoutGrid,
   List,
   Search,
+  ShieldCheck,
   SlidersHorizontal,
   Star,
   X,
@@ -15,9 +16,12 @@ import { Breadcrumbs } from '../components/Breadcrumbs.tsx';
 import { ShimmerCardSkeleton, StaggerGrid, StaggerItem } from '../components/MotionPrimitives.tsx';
 import { ProductCard } from '../components/ProductCard.tsx';
 import { ProductMedia } from '../components/ProductMedia.tsx';
+import { QuickViewModal } from '../components/QuickViewModal.tsx';
 import { VoiceSearchButton } from '../components/VoiceSearchButton.tsx';
 import { useApp } from '../lib/context.tsx';
 import { formatMoney } from '../lib/format.ts';
+import { getProductGstInfo, type GstRateSlab } from '../lib/pricing.ts';
+import type { Product } from '../types.ts';
 
 interface CatalogPageProps {
   mode: 'shop' | 'category' | 'search';
@@ -113,18 +117,26 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
 
   const urlQuery = searchParams.get('q') ?? '';
   const urlCat = searchParams.get('cat') ?? '';
+  const rawUrlMaxPrice = Number(searchParams.get('maxPrice'));
+  const urlMaxPrice =
+    Number.isFinite(rawUrlMaxPrice) && rawUrlMaxPrice >= 1 && rawUrlMaxPrice <= 15000
+      ? rawUrlMaxPrice
+      : 15000;
 
   const [query, setQuery] = useState(urlQuery);
   const [selectedCats, setSelectedCats] = useState<string[]>(
     urlCat && urlCat.toLowerCase() !== 'all' ? [urlCat] : [],
   );
   const [subChip, setSubChip] = useState<string>('All');
-  const [maxPrice, setMaxPrice] = useState<number>(15000);
+  const [selectedBrand, setSelectedBrand] = useState<string>('');
+  const [selectedGstSlab, setSelectedGstSlab] = useState<GstRateSlab | 'low' | null>(null);
+  const [maxPrice, setMaxPrice] = useState<number>(urlMaxPrice);
   const [minRating, setMinRating] = useState<number>(0);
   const [inStockOnly, setInStockOnly] = useState(false);
   const [sortBy, setSortBy] = useState<string>('featured');
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [page, setPage] = useState<number>(1);
+  const [quickViewProduct, setQuickViewProduct] = useState<Product | null>(null);
   const [serverProducts, setServerProducts] = useState<typeof allProducts | null>(null);
   const [serverTotal, setServerTotal] = useState<number>(0);
   const [serverPages, setServerPages] = useState<number>(1);
@@ -132,6 +144,8 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({
     category: true,
+    brand: true,
+    gst: true,
     price: true,
     rating: true,
     availability: true,
@@ -139,7 +153,7 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
   const toggleSection = (key: string) =>
     setOpenSections((prev) => ({ ...prev, [key]: !prev[key] }));
 
-  // Sync URL search params (when navigating via header search bar)
+  // Sync URL search params (when navigating via header search bar or deal links)
   useEffect(() => {
     setQuery(urlQuery);
     if (urlCat && urlCat.toLowerCase() !== 'all') {
@@ -147,8 +161,9 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
     } else if (mode !== 'category') {
       setSelectedCats([]);
     }
+    setMaxPrice(urlMaxPrice);
     setPage(1);
-  }, [urlQuery, urlCat, mode, categorySlug]);
+  }, [urlQuery, urlCat, urlMaxPrice, mode, categorySlug]);
 
   useEffect(() => {
     setSubChip('All');
@@ -171,6 +186,28 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
     categories.forEach((c) => set.add(c.name));
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [allProducts, categories]);
+
+  const popularBrands = useMemo(() => {
+    const known = [
+      'boAt', 'Noise', 'Sony', 'Apple', 'Samsung', 'JBL', 'OnePlus', 'Nike', 'Puma',
+      'Fastrack', 'Titan', 'Milton', 'Prestige', 'Philips', 'Wildhorn', 'Portronics',
+      'Minimalist', 'Nivea', 'Cosco', 'Yonex', 'Nivia', 'Tata', 'Organic',
+    ];
+    const counts = new Map<string, number>();
+    for (const p of allProducts) {
+      const lower = p.name.toLowerCase();
+      for (const b of known) {
+        if (lower.includes(b.toLowerCase())) {
+          counts.set(b, (counts.get(b) ?? 0) + 1);
+        }
+      }
+    }
+    return Array.from(counts.entries())
+      .filter(([, count]) => count >= 2)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 12)
+      .map(([b]) => b);
+  }, [allProducts]);
 
   const toggleCategory = (catName: string) => {
     setSelectedCats((prev) =>
@@ -201,6 +238,12 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
         } else if (selectedCats.length === 1) {
           params.set('category', selectedCats[0]);
         }
+        if (selectedBrand) params.set('brand', selectedBrand);
+        if (selectedGstSlab === 'low') {
+          params.set('maxGst', '5');
+        } else if (selectedGstSlab !== null) {
+          params.set('gstRate', String(selectedGstSlab));
+        }
         if (maxPrice < 15000) params.set('maxPrice', String(maxPrice));
         if (minRating > 0) params.set('minRating', String(minRating));
         if (inStockOnly) params.set('inStock', 'true');
@@ -227,7 +270,7 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [page, sortBy, query, subChip, mode, categorySlug, dbCategory, selectedCats, maxPrice, minRating, inStockOnly]);
+  }, [page, sortBy, query, subChip, mode, categorySlug, dbCategory, selectedCats, selectedBrand, selectedGstSlab, maxPrice, minRating, inStockOnly]);
 
   // Local fallback if API is offline or multiple categories checked
   const useLocalFilter = serverProducts === null || (mode !== 'category' && selectedCats.length > 1);
@@ -252,6 +295,13 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
       if (chip && chip !== 'all') {
         const hay = `${p.name} ${p.description} ${p.specs} ${p.category}`.toLowerCase();
         if (!hay.includes(chip)) return false;
+      }
+
+      if (selectedBrand && !p.name.toLowerCase().includes(selectedBrand.toLowerCase())) return false;
+
+      if (selectedGstSlab !== null) {
+        const gst = getProductGstInfo(p.category, p.price, p.name);
+        if (selectedGstSlab === 'low' ? gst.rate > 5 : gst.rate !== selectedGstSlab) return false;
       }
 
       if (p.price > maxPrice) return false;
@@ -283,6 +333,8 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
     slugLower,
     dbCategory,
     selectedCats,
+    selectedBrand,
+    selectedGstSlab,
     subChip,
     maxPrice,
     minRating,
@@ -325,12 +377,17 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
   const resetFilters = () => {
     setQuery('');
     setSelectedCats([]);
+    setSelectedBrand('');
+    setSelectedGstSlab(null);
     setSubChip('All');
     setMaxPrice(15000);
     setMinRating(0);
     setInStockOnly(false);
     setSortBy('featured');
     setPage(1);
+    if (searchParams.toString()) {
+      navigate(mode === 'category' && categorySlug ? `/category/${categorySlug}` : '/shop');
+    }
   };
 
   const title =
@@ -401,6 +458,84 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
         </div>
       )}
 
+      {/* Brand Accordion */}
+      {popularBrands.length > 0 && (
+        <div className="pt-3 border-t border-[#E5E7EB] dark:border-[#334155]">
+          <button
+            type="button"
+            onClick={() => toggleSection('brand')}
+            className="w-full flex items-center justify-between text-xs font-bold text-[#1F2937] dark:text-slate-100 cursor-pointer"
+          >
+            <span>Brand</span>
+            <ChevronDown
+              className={`w-4 h-4 text-[#6B7280] transition-transform duration-200 ${openSections.brand ? 'rotate-180' : ''}`}
+            />
+          </button>
+          {openSections.brand && (
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
+              {popularBrands.map((brand) => {
+                const active = selectedBrand === brand;
+                return (
+                  <button
+                    key={brand}
+                    type="button"
+                    onClick={() => {
+                      setSelectedBrand(active ? '' : brand);
+                      setPage(1);
+                    }}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#1E3A8A] text-white border-[#1E3A8A]'
+                        : 'bg-gray-50 dark:bg-slate-800 text-[#6B7280] dark:text-slate-300 border-gray-200 dark:border-slate-700 hover:border-[#1E3A8A]'
+                    }`}
+                  >
+                    {brand}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* GST Slab Accordion */}
+      <div className="pt-3 border-t border-[#E5E7EB] dark:border-[#334155]">
+        <button
+          type="button"
+          onClick={() => toggleSection('gst')}
+          className="w-full flex items-center justify-between text-xs font-bold text-[#1F2937] dark:text-slate-100 cursor-pointer"
+        >
+          <span>GST Tax Slab</span>
+          <ChevronDown
+            className={`w-4 h-4 text-[#6B7280] transition-transform duration-200 ${openSections.gst ? 'rotate-180' : ''}`}
+          />
+        </button>
+        {openSections.gst && (
+          <div className="mt-2.5 flex flex-wrap gap-1.5">
+            {([null, 0, 5, 12, 18, 28] as const).map((slab) => {
+              const active = selectedGstSlab === slab;
+              return (
+                <button
+                  key={String(slab)}
+                  type="button"
+                  onClick={() => {
+                    setSelectedGstSlab(slab);
+                    setPage(1);
+                  }}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-[#1E3A8A] text-white border-[#1E3A8A]'
+                      : 'bg-gray-50 dark:bg-slate-800 text-[#6B7280] dark:text-slate-300 border-gray-200 dark:border-slate-700 hover:border-[#1E3A8A]'
+                  }`}
+                >
+                  {slab === null ? 'All' : `${slab}% GST`}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
       {/* Price Range Slider Accordion */}
       <div className="pt-3 border-t border-[#E5E7EB] dark:border-[#334155]">
         <button
@@ -423,9 +558,9 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
             </div>
             <input
               type="range"
-              min={250}
+              min={1}
               max={15000}
-              step={250}
+              step={1}
               value={maxPrice}
               onChange={(e) => {
                 setMaxPrice(Number(e.target.value));
@@ -434,8 +569,30 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
               className="w-full accent-[#F97316]"
             />
             <div className="flex justify-between text-[11px] text-[#6B7280] dark:text-[#94A3B8] font-mono tabular-nums">
-              <span>{formatMoney(250, currency)}</span>
+              <span>{formatMoney(1, currency)}</span>
               <span>{formatMoney(15000, currency)}</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {[1, 200, 999, 5000, 15000].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => {
+                    setMaxPrice(preset);
+                    setPage(1);
+                    if (preset === 15000 && searchParams.has('maxPrice')) {
+                      navigate(mode === 'category' && categorySlug ? `/category/${categorySlug}` : '/shop');
+                    }
+                  }}
+                  className={`px-2 py-0.5 rounded text-[11px] font-semibold border cursor-pointer transition-colors ${
+                    maxPrice === preset
+                      ? 'bg-[#1E3A8A] text-white border-[#1E3A8A]'
+                      : 'bg-gray-50 dark:bg-slate-800 text-[#6B7280] dark:text-slate-300 border-gray-200 dark:border-slate-700 hover:border-[#F97316]'
+                  }`}
+                >
+                  {preset === 15000 ? 'All' : `≤ ₹${preset}`}
+                </button>
+              ))}
             </div>
           </div>
         )}
@@ -712,8 +869,95 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
               </div>
             </div>
 
+            {/* Flipkart-Style Quick Filter Strip */}
+            <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+              {[
+                {
+                  label: '₹1 Flash Steals',
+                  active: maxPrice === 1,
+                  onClick: () => {
+                    const next = maxPrice === 1 ? 15000 : 1;
+                    setMaxPrice(next);
+                    setPage(1);
+                    if (next === 15000 && searchParams.has('maxPrice')) {
+                      navigate(mode === 'category' && categorySlug ? `/category/${categorySlug}` : '/shop');
+                    }
+                  },
+                },
+                {
+                  label: 'Below ₹200',
+                  active: maxPrice === 200,
+                  onClick: () => {
+                    const next = maxPrice === 200 ? 15000 : 200;
+                    setMaxPrice(next);
+                    setPage(1);
+                    if (next === 15000 && searchParams.has('maxPrice')) {
+                      navigate(mode === 'category' && categorySlug ? `/category/${categorySlug}` : '/shop');
+                    }
+                  },
+                },
+                {
+                  label: 'Under ₹999',
+                  active: maxPrice === 999,
+                  onClick: () => {
+                    const next = maxPrice === 999 ? 15000 : 999;
+                    setMaxPrice(next);
+                    setPage(1);
+                    if (next === 15000 && searchParams.has('maxPrice')) {
+                      navigate(mode === 'category' && categorySlug ? `/category/${categorySlug}` : '/shop');
+                    }
+                  },
+                },
+                {
+                  label: '4★ & Above',
+                  active: minRating === 4,
+                  onClick: () => {
+                    setMinRating(minRating === 4 ? 0 : 4);
+                    setPage(1);
+                  },
+                },
+                {
+                  label: 'Low GST (0%–5%)',
+                  active: selectedGstSlab === 'low',
+                  onClick: () => {
+                    setSelectedGstSlab(selectedGstSlab === 'low' ? null : 'low');
+                    setPage(1);
+                  },
+                },
+                {
+                  label: 'Books 0% GST',
+                  active: selectedGstSlab === 0,
+                  onClick: () => {
+                    setSelectedGstSlab(selectedGstSlab === 0 ? null : 0);
+                    setPage(1);
+                  },
+                },
+                {
+                  label: 'In Stock Only',
+                  active: inStockOnly,
+                  onClick: () => {
+                    setInStockOnly((v) => !v);
+                    setPage(1);
+                  },
+                },
+              ].map((qf) => (
+                <button
+                  key={qf.label}
+                  type="button"
+                  onClick={qf.onClick}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap border transition-colors cursor-pointer ${
+                    qf.active
+                      ? 'bg-[#1E3A8A] text-white border-[#1E3A8A]'
+                      : 'bg-white dark:bg-slate-900 text-gray-700 dark:text-slate-200 border-gray-200 dark:border-slate-700 hover:border-[#F97316]'
+                  }`}
+                >
+                  {qf.label}
+                </button>
+              ))}
+            </div>
+
             {/* Active filter pills */}
-            {(selectedCats.length > 0 || minRating > 0 || inStockOnly || maxPrice < 15000) && (
+            {(selectedCats.length > 0 || selectedBrand || selectedGstSlab !== null || minRating > 0 || inStockOnly || maxPrice < 15000) && (
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 {selectedCats.map((cat) => (
                   <button
@@ -726,6 +970,26 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
                     <X className="w-3 h-3" />
                   </button>
                 ))}
+                {selectedBrand && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedBrand('')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white dark:bg-slate-900 border border-gray-300 dark:border-slate-700 cursor-pointer"
+                  >
+                    <span>Brand: {selectedBrand}</span>
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+                {selectedGstSlab !== null && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedGstSlab(null)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white dark:bg-slate-900 border border-gray-300 dark:border-slate-700 cursor-pointer"
+                  >
+                    <span>{selectedGstSlab === 'low' ? 'Low GST (0%–5%)' : `GST ${selectedGstSlab}%`}</span>
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
                 {minRating > 0 && (
                   <button
                     type="button"
@@ -749,7 +1013,13 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
                 {maxPrice < 15000 && (
                   <button
                     type="button"
-                    onClick={() => setMaxPrice(15000)}
+                    onClick={() => {
+                      setMaxPrice(15000);
+                      setPage(1);
+                      if (searchParams.has('maxPrice')) {
+                        navigate(mode === 'category' && categorySlug ? `/category/${categorySlug}` : '/shop');
+                      }
+                    }}
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white dark:bg-slate-900 border border-gray-300 dark:border-slate-700 cursor-pointer"
                   >
                     <span>Max {formatMoney(maxPrice, currency)}</span>
@@ -802,6 +1072,7 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
                     isWishlisted={wishSet.has(product.id)}
                     isCompared={compareIds.includes(product.id)}
                     onOpen={(id) => navigate(`/product/${id}`)}
+                    onQuickView={setQuickViewProduct}
                     onAddToCart={(p) => addToCart(p, 1)}
                     onToggleWishlist={toggleWishlist}
                     onToggleCompare={toggleCompare}
@@ -819,6 +1090,7 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
                       isWishlisted={wishSet.has(product.id)}
                       isCompared={compareIds.includes(product.id)}
                       onOpen={(id) => navigate(`/product/${id}`)}
+                      onQuickView={setQuickViewProduct}
                       onAddToCart={(p) => addToCart(p, 1)}
                       onToggleWishlist={toggleWishlist}
                       onToggleCompare={toggleCompare}
@@ -895,6 +1167,7 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
               <span className="font-display text-base font-bold">Filter Products</span>
               <button
                 type="button"
+                aria-label="Close filters"
                 onClick={() => setMobileFiltersOpen(false)}
                 className="p-1 text-gray-500 hover:text-gray-800 dark:hover:text-white cursor-pointer"
               >
@@ -913,6 +1186,47 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
           <div className="flex-1" onClick={() => setMobileFiltersOpen(false)} />
         </div>
       )}
+
+      {/* Sticky Bottom Compare Bar */}
+      {compareIds.length > 0 && (
+        <div className="fixed bottom-20 sm:bottom-4 left-1/2 -translate-x-1/2 z-40 w-[94vw] max-w-2xl rounded-2xl bg-[#0F172A] text-white border border-slate-700 shadow-2xl px-4 py-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+            {compareIds.map((id) => {
+              const p = allProducts.find((item) => item.id === id);
+              if (!p) return null;
+              return (
+                <div key={id} className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-slate-800 border border-slate-700 shrink-0">
+                  <div className="w-7 h-7 rounded overflow-hidden bg-slate-700 shrink-0">
+                    <ProductMedia imageUrl={p.imageUrl} alt={p.name} />
+                  </div>
+                  <span className="text-xs max-w-[90px] truncate">{p.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => toggleCompare(id)}
+                    aria-label={`Remove ${p.name} from compare`}
+                    className="text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate('/compare')}
+            className="px-4 py-2 rounded-lg bg-[#F97316] hover:bg-orange-600 text-xs font-bold whitespace-nowrap cursor-pointer shrink-0 inline-flex items-center gap-1.5"
+          >
+            <ArrowLeftRight className="w-3.5 h-3.5" />
+            <span>Compare ({compareIds.length}/3)</span>
+          </button>
+        </div>
+      )}
+
+      <QuickViewModal
+        product={quickViewProduct}
+        onClose={() => setQuickViewProduct(null)}
+      />
     </div>
   );
 }
@@ -993,16 +1307,63 @@ export function ComparePage() {
             </thead>
             <tbody className="divide-y divide-gray-200 dark:divide-slate-800 text-sm">
               <tr>
-                <td className="p-4 font-medium text-gray-500">Price</td>
-                {items.map((p) => (
-                  <td key={p.id} className="p-4 font-mono font-semibold tabular-nums">
-                    {formatMoney(p.price, currency)}
-                  </td>
-                ))}
+                <td className="p-4 font-medium text-gray-500">Price &amp; Discount</td>
+                {items.map((p) => {
+                  const pct =
+                    p.originalPrice && p.originalPrice > p.price
+                      ? Math.round(((p.originalPrice - p.price) / p.originalPrice) * 100)
+                      : 0;
+                  return (
+                    <td key={p.id} className="p-4 font-mono font-semibold tabular-nums">
+                      <span>{formatMoney(p.price, currency)}</span>
+                      {pct > 0 && (
+                        <span className="ml-2 text-xs font-sans font-bold text-[#16A34A]">
+                          ({pct}% off)
+                        </span>
+                      )}
+                    </td>
+                  );
+                })}
               </tr>
               <tr>
                 <td className="p-4 font-medium text-gray-500">Category</td>
                 {items.map((p) => <td key={p.id} className="p-4">{p.category}</td>)}
+              </tr>
+              <tr>
+                <td className="p-4 font-medium text-gray-500">GST Slab &amp; HSN</td>
+                {items.map((p) => {
+                  const gst = getProductGstInfo(p.category, p.price, p.name);
+                  return (
+                    <td key={p.id} className="p-4 text-xs">
+                      <span className="font-semibold text-[#1E3A8A] dark:text-[#0EA5E9]">
+                        {gst.rate}% GST
+                      </span>
+                      <span className="text-gray-500 ml-1.5">(HSN {gst.hsn})</span>
+                    </td>
+                  );
+                })}
+              </tr>
+              <tr>
+                <td className="p-4 font-medium text-gray-500">Est. GST / Unit</td>
+                {items.map((p) => {
+                  const gst = getProductGstInfo(p.category, p.price, p.name);
+                  return (
+                    <td key={p.id} className="p-4 font-mono tabular-nums">
+                      {formatMoney(Math.round((p.price * gst.rate) / 100), currency)}
+                    </td>
+                  );
+                })}
+              </tr>
+              <tr>
+                <td className="p-4 font-medium text-gray-500">Estimated Delivery</td>
+                {items.map((p) => (
+                  <td key={p.id} className="p-4 text-xs">
+                    <span className="inline-flex items-center gap-1 font-semibold text-[#16A34A]">
+                      {p.rating >= 4.4 && <ShieldCheck className="w-3.5 h-3.5 text-[#1E3A8A]" />}
+                      <span>1–2 Days Express</span>
+                    </span>
+                  </td>
+                ))}
               </tr>
               <tr>
                 <td className="p-4 font-medium text-gray-500">Rating</td>

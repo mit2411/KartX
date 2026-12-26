@@ -27,6 +27,39 @@ function buildUpiUri({ upiId, payeeName, amount, orderRef, note }) {
   return `upi://pay?${qs.toString().replace(/\+/g, '%20')}`;
 }
 
+function getProductGstRate(category, unitPrice, productName = '') {
+  const cat = String(category || '').trim().toLowerCase();
+  const name = String(productName || '').trim().toLowerCase();
+  const price = Math.max(0, Number(unitPrice) || 0);
+  if (cat.includes('book')) return 0;
+  if (cat.includes('grocery') || cat.includes('gourmet')) return 5;
+  if (cat.includes('fashion')) return price <= 1000 ? 5 : 12;
+  if (cat.includes('toy') || cat.includes('game') || cat.includes('sport') || cat.includes('fitness')) return 12;
+  if (cat.includes('home') || cat.includes('kitchen') || cat.includes('wellness')) {
+    return price > 1500 || /(cooker|kettle|coffee|fryer|lamp|diffuser|electric|clock)/.test(name) ? 18 : 12;
+  }
+  if (cat.includes('beauty') || cat.includes('personal care')) {
+    return price >= 2000 || /(perfum|parfum|mist|fragrance|eau de)/.test(name) ? 28 : 18;
+  }
+  return 18;
+}
+
+function calcItemsGst(items, subtotal, taxableSubtotal, platformFee) {
+  const platformGst = Math.round(platformFee * 0.18);
+  if (!Array.isArray(items) || items.length === 0 || subtotal <= 0) {
+    return Math.round(taxableSubtotal * 0.18) + platformGst;
+  }
+  const ratio = taxableSubtotal / subtotal;
+  return (
+    items.reduce((sum, item) => {
+      const lineSub = Math.round((Number(item.price) || 0) * (Number(item.quantity) || 1));
+      const itemTaxable = Math.max(0, Math.round(lineSub * ratio));
+      const rate = getProductGstRate(item.category, item.price, item.name);
+      return sum + Math.round((itemTaxable * rate) / 100);
+    }, 0) + platformGst
+  );
+}
+
 async function verifyFirebaseIdToken(idToken) {
   const apiKey =
     cleanEnvValue(process.env.FIREBASE_API_KEY) ||
@@ -146,7 +179,7 @@ export async function handler(event) {
     const taxableSubtotal = Math.max(0, subtotal - discountAmount - loyaltyPointsUsed);
     const deliveryFee = subtotal > 0 && subtotal < 200 ? 99 : 0;
     const platformFee = subtotal > 0 ? 9 : 0;
-    const gstAmount = subtotal > 0 ? Math.min(50, Math.max(15, Math.round((taxableSubtotal + platformFee) * 0.18))) : 0;
+    const gstAmount = subtotal > 0 ? calcItemsGst(items, subtotal, taxableSubtotal, platformFee) : 0;
     const amountInr = Math.max(1, taxableSubtotal + giftWrapFee + deliveryFee + platformFee + gstAmount);
     const upiOrderRef = `KRTUPI${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
     const trackingId = `KRT-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
@@ -295,7 +328,7 @@ export async function handler(event) {
   const taxableSubtotal = Math.max(0, subtotal - discountAmount - loyaltyPointsUsed);
   const deliveryFee = subtotal > 0 && subtotal < 200 ? 99 : 0;
   const platformFee = subtotal > 0 ? 9 : 0;
-  const gstAmount = subtotal > 0 ? Math.min(50, Math.max(15, Math.round((taxableSubtotal + platformFee) * 0.18))) : 0;
+  const gstAmount = subtotal > 0 ? calcItemsGst(items, subtotal, taxableSubtotal, platformFee) : 0;
   const amountInr = Math.max(1, taxableSubtotal + giftWrapFee + deliveryFee + platformFee + gstAmount);
   const amountPaise = Math.round(amountInr * 100);
 

@@ -1,12 +1,12 @@
 import { useState, type FormEvent } from 'react';
 import {
   ArrowRight,
+  BadgePercent,
   Bookmark,
   CheckCircle2,
   Minus,
   Plus,
   ShoppingBag,
-  Sparkles,
   Tag,
   Trash2,
   Truck,
@@ -21,6 +21,7 @@ import {
   FREE_DELIVERY_THRESHOLD,
   calculateOrderPricing,
   getCouponRecommendation,
+  getProductGstInfo,
 } from '../lib/pricing.ts';
 
 export function CartPage() {
@@ -113,6 +114,13 @@ export function CartPage() {
   const pricing = calculateOrderPricing({
     subtotal: cartTotal,
     discountAmount: rawDiscount,
+    items: cartItems.map((i) => ({
+      productId: i.productId,
+      name: i.name,
+      category: i.category,
+      price: i.price,
+      quantity: i.quantity,
+    })),
   });
   const deliveryProgress = Math.min(
     100,
@@ -167,7 +175,9 @@ export function CartPage() {
 
       <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         <div className="lg:col-span-8 space-y-4">
-          {cartItems.map((item) => (
+          {cartItems.map((item) => {
+            const gstInfo = getProductGstInfo(item.category, item.price, item.name);
+            return (
             <div key={item.productId} className="kartx-card p-4 sm:p-5 flex flex-col sm:flex-row gap-5">
               <button
                 type="button"
@@ -179,7 +189,12 @@ export function CartPage() {
               <div className="flex-1 flex flex-col justify-between gap-4">
                 <div className="flex items-start justify-between gap-4">
                   <div>
-                    <p className="text-xs text-gray-500">{item.category}</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-xs text-gray-500">{item.category}</p>
+                      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                        GST {gstInfo.rate}% · HSN {gstInfo.hsn}
+                      </span>
+                    </div>
                     <button
                       type="button"
                       onClick={() => navigate(`/product/${item.productId}`)}
@@ -196,21 +211,23 @@ export function CartPage() {
                   </p>
                 </div>
 
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="inline-flex items-center border border-gray-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900">
                     <button
                       type="button"
+                      aria-label="Decrease quantity"
                       onClick={() => updateCartQty(item.productId, item.quantity - 1)}
-                      className="p-2 cursor-pointer"
+                      className="p-2 hover:text-[#F97316] cursor-pointer transition-colors"
                     >
                       <Minus className="w-3.5 h-3.5" />
                     </button>
                     <span className="px-3.5 text-sm font-medium tabular-nums">{item.quantity}</span>
                     <button
                       type="button"
+                      aria-label="Increase quantity"
                       disabled={item.quantity >= item.stock}
                       onClick={() => updateCartQty(item.productId, item.quantity + 1)}
-                      className="p-2 disabled:opacity-40 cursor-pointer"
+                      className="p-2 hover:text-[#F97316] disabled:opacity-40 cursor-pointer transition-colors"
                     >
                       <Plus className="w-3.5 h-3.5" />
                     </button>
@@ -219,7 +236,7 @@ export function CartPage() {
                     <button
                       type="button"
                       onClick={() => handleSaveForLater(item.productId, item.name)}
-                      className="inline-flex items-center gap-1.5 text-xs text-gray-500 hover:text-[#1E3A8A] dark:hover:text-[#0EA5E9] cursor-pointer"
+                      className="inline-flex items-center gap-1.5 text-xs text-gray-500 hover:text-[#1E3A8A] dark:hover:text-[#0EA5E9] whitespace-nowrap cursor-pointer"
                     >
                       <Bookmark className="w-3.5 h-3.5" />
                       <span>Save for Later</span>
@@ -227,7 +244,7 @@ export function CartPage() {
                     <button
                       type="button"
                       onClick={() => removeCartItem(item.productId)}
-                      className="inline-flex items-center gap-1.5 text-xs text-gray-500 hover:text-red-600 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 text-xs text-gray-500 hover:text-red-600 whitespace-nowrap cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>Remove</span>
@@ -236,7 +253,8 @@ export function CartPage() {
                 </div>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
 
         <aside className="lg:col-span-4 kartx-card p-6 space-y-5 lg:sticky lg:top-28">
@@ -269,6 +287,7 @@ export function CartPage() {
                 <span>Applied {appliedCoupon.code} (-{formatMoney(pricing.discountAmount, currency)})</span>
                 <button
                   type="button"
+                  aria-label="Remove coupon"
                   onClick={() => {
                     setAppliedCoupon(null);
                     setCouponInput('');
@@ -283,7 +302,7 @@ export function CartPage() {
               <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 flex items-center justify-between gap-2">
                 <div className="text-[11px] text-amber-900 dark:text-amber-200 leading-snug">
                   <p className="font-bold flex items-center gap-1">
-                    <Sparkles className="w-3 h-3 text-[#F97316]" />
+                    <BadgePercent className="w-3.5 h-3.5 text-[#F97316]" />
                     <span>Best Coupon: {couponRec.best.code}</span>
                   </p>
                   <p>Save {formatMoney(couponRec.best.estimatedSavings, currency)} ({couponRec.best.description})</p>
@@ -346,9 +365,27 @@ export function CartPage() {
               <span>Platform Fee</span>
               <span className="font-mono tabular-nums">+{formatMoney(pricing.platformFee, currency)}</span>
             </div>
-            <div className="flex justify-between text-[#6B7280] dark:text-[#94A3B8]">
-              <span>GST (₹15–₹50)</span>
-              <span className="font-mono tabular-nums">+{formatMoney(pricing.gstAmount, currency)}</span>
+            <div className="space-y-1">
+              <div className="flex justify-between text-[#6B7280] dark:text-[#94A3B8]">
+                <span>Total GST ({pricing.effectiveGstRate}% avg)</span>
+                <span className="font-mono tabular-nums">+{formatMoney(pricing.gstAmount, currency)}</span>
+              </div>
+              {pricing.slabSummaries.length > 0 && (
+                <div className="rounded-lg bg-slate-50 dark:bg-slate-800/50 border border-slate-200/70 dark:border-slate-700/70 px-2.5 py-2 space-y-0.5 text-[11px] text-[#6B7280] dark:text-[#94A3B8]">
+                  {pricing.slabSummaries.map((slab) => (
+                    <div key={slab.rate} className="flex justify-between">
+                      <span>{slab.rate}% Slab</span>
+                      <span className="font-mono tabular-nums">{formatMoney(slab.gstAmount, currency)}</span>
+                    </div>
+                  ))}
+                  <div className="flex justify-between opacity-80">
+                    <span>CGST + SGST Split</span>
+                    <span className="font-mono tabular-nums">
+                      {formatMoney(pricing.cgstAmount, currency)} + {formatMoney(pricing.sgstAmount, currency)}
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 

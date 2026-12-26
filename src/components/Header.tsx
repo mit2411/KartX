@@ -1,8 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  Apple,
+  ArrowLeftRight,
+  BadgePercent,
   BookOpen,
   ChevronDown,
+  Database,
+  Dumbbell,
+  Gamepad2,
   Glasses,
   Headphones,
   Heart,
@@ -18,12 +24,14 @@ import {
   ShoppingBag,
   ShoppingCart,
   Smartphone,
+  Sparkles,
   Store,
   Sun,
-  Tag,
   TrendingUp,
   User,
+  UserCheck,
   X,
+  Zap,
 } from 'lucide-react';
 import { formatMoney } from '../lib/format.ts';
 import type { Category, CurrencyCode, Product } from '../types.ts';
@@ -132,20 +140,32 @@ export function Header({
 
   const quickNavCategories = [
     { label: 'All Products', path: '/shop', icon: LayoutGrid },
+    { label: '₹1 & Under ₹200', path: '/shop?maxPrice=200', icon: Zap },
     { label: 'Electronics', path: '/category/electronics', icon: Smartphone },
     { label: 'Fashion', path: '/category/fashion', icon: Shirt },
     { label: 'Home', path: '/category/home', icon: Home },
     { label: 'Books', path: '/category/books', icon: BookOpen },
     { label: 'Accessories', path: '/category/accessories', icon: Glasses },
-    { label: 'Beauty', path: '/category/beauty', icon: Tag },
-    { label: 'Sports', path: '/category/sports', icon: Package },
-    { label: 'Toys', path: '/category/toys', icon: ShoppingBag },
-    { label: 'Grocery', path: '/category/grocery', icon: ShoppingCart },
-    { label: 'Offers', path: '/coupons', icon: Tag },
+    { label: 'Beauty', path: '/category/beauty', icon: Sparkles },
+    { label: 'Sports', path: '/category/sports', icon: Dumbbell },
+    { label: 'Toys', path: '/category/toys', icon: Gamepad2 },
+    { label: 'Grocery', path: '/category/grocery', icon: Apple },
+    { label: 'Offers', path: '/coupons', icon: BadgePercent },
     { label: 'Resell & Earn', path: '/resell', icon: TrendingUp },
     { label: 'Branches', path: '/branches', icon: Store },
     { label: 'Help Center', path: '/help-center', icon: Headphones },
   ];
+
+  const isNavItemActive = (itemPath: string) => {
+    const basePath = currentPath.split('?')[0];
+    if (itemPath === '/shop?maxPrice=200') {
+      return currentPath === '/shop?maxPrice=200' || currentPath === '/shop?maxPrice=1';
+    }
+    if (itemPath === '/shop') {
+      return currentPath === '/shop';
+    }
+    return basePath === itemPath;
+  };
 
   const handleMobileNav = (target: string) => {
     setMobileMenuOpen(false);
@@ -332,6 +352,9 @@ export function Header({
               <div className="relative" ref={dropdownRef}>
                 <button
                   type="button"
+                  aria-label={isSignedIn ? `Account menu for ${firstName}` : 'Sign in to your account'}
+                  aria-expanded={isSignedIn ? accountOpen : undefined}
+                  aria-haspopup={isSignedIn ? 'menu' : undefined}
                   onClick={() => (isSignedIn ? setAccountOpen((o) => !o) : onNavigate('/login'))}
                   className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-[10px] hover:bg-white/10 transition-colors text-left cursor-pointer whitespace-nowrap"
                 >
@@ -370,6 +393,39 @@ export function Header({
                       >
                         <User className="w-4 h-4 text-[#1E3A8A] dark:text-[#0EA5E9]" />
                         <span>Profile &amp; Rewards</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAccountOpen(false);
+                          onNavigate('/portal');
+                        }}
+                        className="w-full px-4 py-2.5 text-left text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800/80 flex items-center gap-2.5 cursor-pointer transition-colors"
+                      >
+                        <UserCheck className="w-4 h-4 text-indigo-600 dark:text-sky-400" />
+                        <span>Firebase Data Portal</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAccountOpen(false);
+                          onNavigate('/database');
+                        }}
+                        className="w-full px-4 py-2.5 text-left text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800/80 flex items-center gap-2.5 cursor-pointer transition-colors"
+                      >
+                        <Database className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                        <span>Supabase DB Console</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAccountOpen(false);
+                          onNavigate('/compare');
+                        }}
+                        className="w-full px-4 py-2.5 text-left text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800/80 flex items-center gap-2.5 cursor-pointer transition-colors"
+                      >
+                        <ArrowLeftRight className="w-4 h-4 text-violet-600 dark:text-violet-400" />
+                        <span>Compare Products</span>
                       </button>
                       <button
                         type="button"
@@ -426,7 +482,7 @@ export function Header({
                 type="button"
                 onClick={() => onNavigate('/orders')}
                 className={`hidden md:flex flex-col items-start leading-tight px-2.5 py-1.5 rounded-[10px] hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap ${
-                  currentPath === '/orders' || currentPath.startsWith('/track/') ? 'bg-white/15' : ''
+                  currentPath.split('?')[0] === '/orders' || currentPath.startsWith('/track/') ? 'bg-white/15' : ''
                 }`}
               >
                 <span className="text-[10px] text-blue-200">Returns</span>
@@ -485,7 +541,7 @@ export function Header({
           <div className="max-w-[1280px] mx-auto px-4 sm:px-5 h-10 flex items-center gap-2">
             {quickNavCategories.map((item) => {
               const Icon = item.icon;
-              const active = currentPath === item.path;
+              const active = isNavItemActive(item.path);
               return (
                 <button
                   key={item.path}
@@ -551,7 +607,7 @@ export function Header({
                 </p>
                 {quickNavCategories.map((item) => {
                   const Icon = item.icon;
-                  const active = currentPath === item.path;
+                  const active = isNavItemActive(item.path);
                   return (
                     <button
                       key={item.path}
@@ -579,6 +635,22 @@ export function Header({
                 >
                   <User className="w-4 h-4 text-[#1E3A8A] dark:text-[#0EA5E9]" />
                   <span>{isSignedIn ? `Profile (${firstName})` : 'Sign In'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleMobileNav('/portal')}
+                  className="w-full px-3 py-2.5 rounded-[10px] text-left text-sm font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <UserCheck className="w-4 h-4 text-indigo-600 dark:text-sky-400" />
+                  <span>Firebase Data Portal</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleMobileNav('/database')}
+                  className="w-full px-3 py-2.5 rounded-[10px] text-left text-sm font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Database className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                  <span>Supabase DB Console</span>
                 </button>
                 <button
                   type="button"

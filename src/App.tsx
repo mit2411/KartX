@@ -33,6 +33,7 @@ const ForgotPasswordPage = lazy(() =>
   import('./pages/AuthPages.tsx').then((m) => ({ default: m.ForgotPasswordPage })),
 );
 const ProfilePage = lazy(() => import('./pages/AuthPages.tsx').then((m) => ({ default: m.ProfilePage })));
+const UserPortalPage = lazy(() => import('./pages/UserPortalPage.tsx').then((m) => ({ default: m.UserPortalPage })));
 const AddressesPage = lazy(() => import('./pages/AccountPages.tsx').then((m) => ({ default: m.AddressesPage })));
 const CouponsPage = lazy(() => import('./pages/AccountPages.tsx').then((m) => ({ default: m.CouponsPage })));
 const NotificationsPage = lazy(() =>
@@ -103,7 +104,7 @@ function KartxRouter() {
     if (path === '/shipping-policy') return <PolicyPage slug="shipping-policy" />;
     if (path === '/refund-policy') return <PolicyPage slug="refund-policy" />;
     if (path === '/cookie-policy') return <PolicyPage slug="cookie-policy" />;
-    if (path === '/admin') return <AdminPage />;
+    if (path === '/admin' || path === '/database' || path === '/supabase') return <AdminPage />;
 
     if (path === '/cart') return <CartPage />;
     if (path === '/checkout') {
@@ -128,6 +129,7 @@ function KartxRouter() {
     }
 
     if (path === '/profile') return <ProfilePage />;
+    if (path === '/portal') return <UserPortalPage />;
     if (path === '/orders') return <OrdersPage />;
 
     const trackMatch = path.match(/^\/track\/([^/]+)$/);
@@ -148,7 +150,7 @@ function KartxRouter() {
       <AmbientBackground />
       <div className="relative z-10 flex flex-col flex-1">
         <Header
-          currentPath={path}
+          currentPath={path + (window.location.search || '')}
           cartCount={cartCount}
           isSignedIn={Boolean(firebaseUser)}
           userName={profile?.displayName ?? firebaseUser?.displayName ?? firebaseUser?.email}
