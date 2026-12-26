@@ -186,8 +186,19 @@ export function issueAdminToken(supabaseOverride = null) {
   return `${payload}.${sig}`;
 }
 
-export function isValidAdminToken(_req) {
-  return true;
+export function isValidAdminToken(req) {
+  const raw = String(req?.headers?.['x-admin-token'] || '');
+  if (!raw || !raw.includes('.')) return false;
+  const parts = raw.split('.');
+  if (parts.length !== 3 && parts.length !== 4) return false;
+  const expStr = parts[0];
+  const nonce = parts[1];
+  const sig = parts[parts.length - 1];
+  const payload = parts.length === 4 ? `${expStr}.${nonce}.${parts[2]}` : `${expStr}.${nonce}`;
+  const exp = Number(expStr);
+  if (!Number.isFinite(exp) || exp < Date.now() || !nonce || !sig) return false;
+  const expected = crypto.createHmac('sha256', getSigningSecret()).update(payload).digest('hex');
+  return timingSafeEqualsStr(sig, expected);
 }
 
 export async function supabaseRest(tablePath, init = {}, req = null) {

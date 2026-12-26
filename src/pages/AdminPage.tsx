@@ -733,7 +733,7 @@ export function AdminPage() {
   const [pwBusy, setPwBusy] = useState(false);
   const [pwError, setPwError] = useState<string | null>(null);
 
-  const hasAccess = true;
+  const hasAccess = Boolean(adminToken);
 
   const [gateLoading, setGateLoading] = useState(!hasAccess);
   const [gateMode, setGateMode] = useState<'unlock' | 'claim'>('unlock');
@@ -744,11 +744,6 @@ export function AdminPage() {
   const [gateLockSec, setGateLockSec] = useState(0);
   const [supabaseConnected, setSupabaseConnected] = useState(false);
   const [supabaseHost, setSupabaseHost] = useState('');
-  const [connectMode, setConnectMode] = useState(false);
-  const [sbUrlInput, setSbUrlInput] = useState('');
-  const [sbKeyInput, setSbKeyInput] = useState('');
-  const [sbDbPwInput, setSbDbPwInput] = useState('');
-  const [showSbKey, setShowSbKey] = useState(false);
   const [seedingCatalog, setSeedingCatalog] = useState(false);
 
   useEffect(() => {
@@ -833,14 +828,9 @@ export function AdminPage() {
           showToast(msg, 'error');
           return;
         }
-        if (payload.needsConnect) {
-          setConnectMode(true);
-          setGateError(payload.error ?? 'Connect your live Supabase Project below.');
-          return;
-        }
         if (payload.needsSetup) {
           setGateMode('claim');
-          setGateError('No database password set yet. Create your password or connect your live Supabase Project.');
+          setGateError('No database password set yet. Create your database console password below.');
           return;
         }
         if (res.status === 429 && typeof payload.retryAfterSec === 'number') {
@@ -868,40 +858,6 @@ export function AdminPage() {
       );
     } catch {
       setGateError('Network error: Unable to reach server. Please check your connection and try again.');
-    } finally {
-      setGateBusy(false);
-    }
-  };
-
-  const handleConnectSupabaseSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    setGateError(null);
-    setGateBusy(true);
-    try {
-      const res = await fetch('/api/admin/connect-supabase', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          supabaseUrl: sbUrlInput.trim(),
-          serviceKey: sbKeyInput.trim(),
-          dbPassword: sbDbPwInput,
-        }),
-      });
-      const payload = (await res.json().catch(() => ({}))) as Record<string, any>;
-      if (!res.ok || !payload.adminToken) {
-        const msg = payload.error ?? `Unable to connect to Supabase (HTTP ${res.status}).`;
-        setGateError(msg);
-        showToast(msg, 'error');
-        return;
-      }
-      setAdminToken(payload.adminToken);
-      setSbKeyInput('');
-      setSbDbPwInput('');
-      setConnectMode(false);
-      setGateError(null);
-      showToast(`Connected to live Supabase (${payload.supabaseHost || 'cloud'}).`, 'success');
-    } catch {
-      setGateError('Network error while connecting to Supabase.');
     } finally {
       setGateBusy(false);
     }
@@ -1071,14 +1027,24 @@ export function AdminPage() {
     [liveAlerts],
   );
 
+  // Declared BEFORE the early return so React hook order stays identical when unlocking (fixes Error #310)
+  const resellRows = useMemo(
+    () =>
+      (data?.resellListings ?? []).map((r) => ({
+        ...r,
+        statusLabel: r.isPublished ? 'Published' : 'Hidden',
+      })),
+    [data?.resellListings],
+  );
+
   // Lock screen gate
   if (!hasAccess) {
     return (
       <div className="min-h-[75vh] flex items-center justify-center px-4 py-12">
-        <div className="w-full max-w-[470px] rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-7 sm:p-8 space-y-5 shadow-lg">
+        <div className="w-full max-w-[450px] rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-7 sm:p-8 space-y-5 shadow-lg">
           <div className="flex flex-col items-center text-center space-y-3">
             <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-[#1E3A8A] to-emerald-600 text-white flex items-center justify-center shadow-md">
-              {connectMode ? <Globe className="w-6 h-6" /> : gateMode === 'claim' ? <Database className="w-6 h-6" /> : <Lock className="w-6 h-6" />}
+              {gateMode === 'claim' ? <Database className="w-6 h-6" /> : <Lock className="w-6 h-6" />}
             </div>
             <div>
               <span
@@ -1091,127 +1057,26 @@ export function AdminPage() {
                 <span className={`w-1.5 h-1.5 rounded-full ${supabaseConnected ? 'bg-emerald-500' : 'bg-slate-400'}`} />
                 <span>
                   {supabaseConnected
-                    ? `Supabase Ready${supabaseHost ? ` · ${supabaseHost}` : ''}`
-                    : 'Supabase & Kartx Database'}
+                    ? `Database Connected${supabaseHost ? ` · ${supabaseHost}` : ''}`
+                    : 'Database Console'}
                 </span>
               </span>
               <h1 className="font-display text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-                {connectMode
-                  ? 'Connect Live Supabase'
-                  : gateMode === 'claim'
-                    ? 'Set Database Password'
-                    : 'Supabase Database Console'}
+                {gateMode === 'claim' ? 'Set Database Password' : 'Database Console'}
               </h1>
               <p className="mt-1.5 text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-                {connectMode
-                  ? 'Enter your Supabase Project URL and Service Role Key to open your live database tables directly.'
-                  : gateMode === 'claim'
-                    ? 'Create a console password (min 6 chars) or switch to Connect Live Supabase to open your cloud database.'
-                    : 'Enter your Supabase Database Password (or Admin Password) to view live Postgres tables & operations.'}
+                {gateMode === 'claim'
+                  ? 'Create a console password (min 6 characters) to protect and open your connected database.'
+                  : 'Enter your real database password (or Admin Password) to unlock and manage live tables & operations.'}
               </p>
             </div>
-          </div>
-
-          <div className="grid grid-cols-2 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80 text-xs font-semibold">
-            <button
-              type="button"
-              onClick={() => {
-                setConnectMode(false);
-                setGateError(null);
-              }}
-              className={`py-2 rounded-lg transition-colors cursor-pointer ${
-                !connectMode
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-              }`}
-            >
-              DB Password
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setConnectMode(true);
-                setGateError(null);
-              }}
-              className={`py-2 rounded-lg transition-colors cursor-pointer ${
-                connectMode
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
-                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-              }`}
-            >
-              Connect Supabase
-            </button>
           </div>
 
           {gateLoading ? (
             <div className="py-6 flex items-center justify-center gap-2 text-sm text-slate-500">
               <RefreshCw className="w-4 h-4 animate-spin text-[#1E3A8A] dark:text-sky-400" />
-              <span>Checking console status...</span>
+              <span>Checking database status...</span>
             </div>
-          ) : connectMode ? (
-            <form onSubmit={handleConnectSupabaseSubmit} className="space-y-3.5">
-              {gateError && (
-                <div className="px-3.5 py-2.5 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-xs text-red-700 dark:text-red-300 font-medium">
-                  {gateError}
-                </div>
-              )}
-              <div className="space-y-1">
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Supabase Project URL
-                </label>
-                <input
-                  type="url"
-                  required
-                  value={sbUrlInput}
-                  onChange={(e) => setSbUrlInput(e.target.value)}
-                  placeholder="https://xyzcompany.supabase.co"
-                  className="w-full h-10 px-3 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:border-[#1E3A8A]"
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Service Role Key (Secret)
-                </label>
-                <div className="relative">
-                  <input
-                    type={showSbKey ? 'text' : 'password'}
-                    required
-                    value={sbKeyInput}
-                    onChange={(e) => setSbKeyInput(e.target.value)}
-                    placeholder="eyJhbGciOiJIUzI1NiIs... (from Project Settings -> API)"
-                    className="w-full h-10 pl-3 pr-10 text-xs font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:border-[#1E3A8A]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowSbKey((s) => !s)}
-                    aria-label={showSbKey ? 'Hide key' : 'Show key'}
-                    className="p-1.5 absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
-                  >
-                    {showSbKey ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-              <div className="space-y-1">
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Postgres Database Password (optional check)
-                </label>
-                <input
-                  type="password"
-                  value={sbDbPwInput}
-                  onChange={(e) => setSbDbPwInput(e.target.value)}
-                  placeholder="Your Supabase DB password"
-                  className="w-full h-10 px-3 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:border-[#1E3A8A]"
-                />
-              </div>
-              <button
-                type="submit"
-                disabled={gateBusy}
-                className="w-full h-10 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 transition-colors"
-              >
-                <Database className="w-4 h-4" />
-                <span>{gateBusy ? 'Connecting to Supabase...' : 'Open Live Supabase DB'}</span>
-              </button>
-            </form>
           ) : (
             <form onSubmit={handleGateSubmit} className="space-y-4">
               {gateError && (
@@ -1638,15 +1503,6 @@ export function AdminPage() {
       setBusyAction(false);
     }
   };
-
-  const resellRows = useMemo(
-    () =>
-      (data?.resellListings ?? []).map((r) => ({
-        ...r,
-        statusLabel: r.isPublished ? 'Published' : 'Hidden',
-      })),
-    [data?.resellListings],
-  );
 
   const navGroups: Array<{
     title: string;

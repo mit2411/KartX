@@ -175,12 +175,29 @@ create table if not exists public.store_settings (
   updated_at timestamptz default now()
 );
 
+-- Multi-Account Reseller Seller Shop Accounts
+create table if not exists public.resell_shops (
+  id uuid primary key default gen_random_uuid(),
+  user_uid text unique not null,
+  handle text unique not null,
+  shop_name text not null,
+  tagline text default '',
+  city text default '',
+  whatsapp text default '',
+  logo_url text default '',
+  banner_color text default 'navy',
+  created_at timestamptz default now(),
+  updated_at timestamptz default now()
+);
+
 -- Multi-Account Reseller Marketplace Listings
 -- Note: product_id is TEXT so it works for both UUID Supabase products and 10,000+ catalog IDs
 create table if not exists public.resell_listings (
   id uuid primary key default gen_random_uuid(),
   user_uid text not null,
   seller_name text default 'Kartx Reseller',
+  seller_handle text default '',
+  shop_name text default '',
   resell_code text unique not null,
   is_published boolean default true,
   product_id text not null,
@@ -193,8 +210,25 @@ create table if not exists public.resell_listings (
   sold_count integer default 0,
   total_earned numeric default 0,
   note text default '',
+  description text default '',
+  stock integer default 50,
+  is_custom boolean default false,
+  is_external boolean default false,
+  source_url text default '',
+  source_domain text default '',
   created_at timestamptz default now()
 );
+
+-- Safely upgrade existing resell_listings table if already created earlier
+alter table if exists public.resell_listings
+  add column if not exists seller_handle text default '',
+  add column if not exists shop_name text default '',
+  add column if not exists description text default '',
+  add column if not exists stock integer default 50,
+  add column if not exists is_custom boolean default false,
+  add column if not exists is_external boolean default false,
+  add column if not exists source_url text default '',
+  add column if not exists source_domain text default '';
 
 -- KartX Store Branches & Pickup Hubs (14 Indian cities)
 create table if not exists public.store_branches (
@@ -223,8 +257,10 @@ create table if not exists public.contact_messages (
 );
 
 -- Helpful indexes for fast mobile queries
+create index if not exists idx_resell_shops_handle on public.resell_shops (handle);
 create index if not exists idx_resell_listings_published on public.resell_listings (is_published, created_at desc);
 create index if not exists idx_resell_listings_user_uid on public.resell_listings (user_uid);
+create index if not exists idx_resell_listings_handle on public.resell_listings (seller_handle);
 create index if not exists idx_product_questions_product on public.product_questions (product_id);
 create index if not exists idx_tracking_sessions_order on public.tracking_sessions (order_id);
 create index if not exists idx_store_branches_pincode on public.store_branches (pincode);
@@ -240,6 +276,7 @@ alter table public.tracking_sessions enable row level security;
 alter table public.admin_alerts enable row level security;
 alter table public.site_pages enable row level security;
 alter table public.store_settings enable row level security;
+alter table public.resell_shops enable row level security;
 alter table public.resell_listings enable row level security;
 alter table public.store_branches enable row level security;
 alter table public.contact_messages enable row level security;
@@ -251,6 +288,10 @@ create policy "Public read product questions" on public.product_questions
 
 drop policy if exists "Public read site pages" on public.site_pages;
 create policy "Public read site pages" on public.site_pages
+  for select using (true);
+
+drop policy if exists "Public read resell shops" on public.resell_shops;
+create policy "Public read resell shops" on public.resell_shops
   for select using (true);
 
 drop policy if exists "Public read published resell listings" on public.resell_listings;

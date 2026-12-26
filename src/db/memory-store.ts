@@ -267,10 +267,25 @@ interface MemSitePage {
   updatedAt: Date;
 }
 
+export interface MemResellShop {
+  userUid: string;
+  handle: string;
+  shopName: string;
+  tagline: string;
+  city: string;
+  whatsapp: string;
+  logoUrl: string;
+  bannerColor: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 interface MemResellListing {
   id: number;
   userUid: string;
   sellerName: string;
+  sellerHandle: string;
+  shopName: string;
   resellCode: string;
   isPublished: boolean;
   productId: number;
@@ -283,7 +298,12 @@ interface MemResellListing {
   soldCount: number;
   totalEarned: number;
   note: string;
+  description?: string;
+  stock?: number;
   isCustom?: boolean;
+  isExternal?: boolean;
+  sourceUrl?: string;
+  sourceDomain?: string;
   createdAt: Date;
 }
 
@@ -336,6 +356,7 @@ const state = {
     description: c.description,
   })) as MemCategory[],
   products: INITIAL_ALL_MEM_PRODUCTS as MemProduct[],
+  resellShops: [] as MemResellShop[],
   resellListings: [] as MemResellListing[],
   cartItems: [] as MemCartItem[],
   orders: [] as MemOrder[],
@@ -646,47 +667,221 @@ export const memoryStore = {
     return found ? { ...found } : null;
   },
 
+  async getResellShopByUid(userUid: string) {
+    const found = state.resellShops.find((s) => s.userUid === userUid);
+    if (!found) return null;
+    const listings = state.resellListings.filter((r) => r.userUid === userUid);
+    return {
+      ...found,
+      productCount: listings.filter((r) => r.isPublished !== false).length,
+      totalListings: listings.length,
+      totalOrders: listings.reduce((acc, r) => acc + r.soldCount, 0),
+    };
+  },
+
+  async getResellShopByHandle(rawHandle: string) {
+    const clean = rawHandle.trim().toLowerCase().replace(/^@+/, '');
+    if (!clean) return null;
+    const found = state.resellShops.find((s) => s.handle.toLowerCase() === clean);
+    if (!found) return null;
+    const listings = state.resellListings.filter(
+      (r) => r.userUid === found.userUid && r.isPublished !== false,
+    );
+    return {
+      ...found,
+      productCount: listings.length,
+      totalOrders: listings.reduce((acc, r) => acc + r.soldCount, 0),
+    };
+  },
+
+  async listResellShops() {
+    return state.resellShops
+      .map((shop) => {
+        const published = state.resellListings.filter(
+          (r) => r.userUid === shop.userUid && r.isPublished !== false,
+        );
+        return {
+          ...shop,
+          productCount: published.length,
+          totalOrders: published.reduce((acc, r) => acc + r.soldCount, 0),
+        };
+      })
+      .sort((a, b) => b.productCount - a.productCount || b.updatedAt.getTime() - a.updatedAt.getTime());
+  },
+
+  async upsertResellShop(params: {
+    userUid: string;
+    handle?: string;
+    shopName: string;
+    tagline?: string;
+    city?: string;
+    whatsapp?: string;
+    logoUrl?: string;
+    bannerColor?: string;
+  }) {
+    const cleanName = params.shopName.trim().slice(0, 60);
+    if (cleanName.length < 2) throw new Error('Shop name must be at least 2 characters.');
+    const rawHandle = (params.handle || cleanName)
+      .toLowerCase()
+      .replace(/^@+/, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 32);
+    const baseHandle = rawHandle.length >= 2 ? rawHandle : `shop-${params.userUid.slice(0, 6).toLowerCase()}`;
+
+    const existing = state.resellShops.find((s) => s.userUid === params.userUid);
+    const takenByOther = (candidate: string) =>
+      state.resellShops.some((s) => s.handle.toLowerCase() === candidate.toLowerCase() && s.userUid !== params.userUid);
+
+    let finalHandle = baseHandle;
+    if (takenByOther(finalHandle)) {
+      if (params.handle && params.handle.trim()) {
+        throw new Error('HANDLE_TAKEN');
+      }
+      let n = 2;
+      while (takenByOther(`${baseHandle}-${n}`)) n++;
+      finalHandle = `${baseHandle}-${n}`.slice(0, 36);
+    }
+
+    const allowedBanners = new Set(['navy', 'orange', 'emerald', 'violet', 'slate']);
+    const bannerColor = allowedBanners.has(String(params.bannerColor || '')) ? String(params.bannerColor) : 'navy';
+    const cleanWhatsapp = String(params.whatsapp || '').replace(/[^\d+]/g, '').slice(0, 16);
+    const now = new Date();
+
+    if (existing) {
+      existing.handle = finalHandle;
+      existing.shopName = cleanName;
+      existing.tagline = String(params.tagline ?? existing.tagline).trim().slice(0, 140);
+      existing.city = String(params.city ?? existing.city).trim().slice(0, 50);
+      existing.whatsapp = params.whatsapp !== undefined ? cleanWhatsapp : existing.whatsapp;
+      existing.logoUrl = params.logoUrl !== undefined ? params.logoUrl : existing.logoUrl;
+      existing.bannerColor = bannerColor;
+      existing.updatedAt = now;
+      for (const item of state.resellListings) {
+        if (item.userUid === params.userUid) {
+          item.sellerHandle = existing.handle;
+          item.shopName = existing.shopName;
+          item.sellerName = existing.shopName;
+        }
+      }
+      const listings = state.resellListings.filter((r) => r.userUid === params.userUid);
+      return {
+        ...existing,
+        productCount: listings.filter((r) => r.isPublished !== false).length,
+        totalListings: listings.length,
+        totalOrders: listings.reduce((acc, r) => acc + r.soldCount, 0),
+      };
+    }
+
+    const created: MemResellShop = {
+      userUid: params.userUid,
+      handle: finalHandle,
+      shopName: cleanName,
+      tagline: String(params.tagline ?? '').trim().slice(0, 140),
+      city: String(params.city ?? '').trim().slice(0, 50),
+      whatsapp: cleanWhatsapp,
+      logoUrl: String(params.logoUrl ?? ''),
+      bannerColor,
+      createdAt: now,
+      updatedAt: now,
+    };
+    state.resellShops.push(created);
+    for (const item of state.resellListings) {
+      if (item.userUid === params.userUid) {
+        item.sellerHandle = created.handle;
+        item.shopName = created.shopName;
+        item.sellerName = created.shopName;
+      }
+    }
+    return {
+      ...created,
+      productCount: state.resellListings.filter((r) => r.userUid === params.userUid && r.isPublished !== false).length,
+      totalListings: state.resellListings.filter((r) => r.userUid === params.userUid).length,
+      totalOrders: 0,
+    };
+  },
+
   async listResellListings(userUid: string) {
+    const shop = state.resellShops.find((s) => s.userUid === userUid);
     return state.resellListings
       .filter((r) => r.userUid === userUid)
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
-      .map((r) => ({ ...r }));
+      .map((r) => ({
+        ...r,
+        sellerHandle: shop?.handle || r.sellerHandle,
+        shopName: shop?.shopName || r.shopName || r.sellerName,
+        shopCity: shop?.city || '',
+        shopWhatsapp: shop?.whatsapp || '',
+        shopLogo: shop?.logoUrl || '',
+        shopBanner: shop?.bannerColor || 'navy',
+      }));
   },
 
-  async listPublishedResellListings(options?: { search?: string; category?: string }) {
+  async listPublishedResellListings(options?: { search?: string; category?: string; shopHandle?: string }) {
     const q = (options?.search ?? '').trim().toLowerCase();
     const cat = (options?.category ?? '').trim().toLowerCase();
+    const handleFilter = (options?.shopHandle ?? '').trim().toLowerCase().replace(/^@+/, '');
     return state.resellListings
       .filter((r) => r.isPublished !== false)
+      .map((r) => {
+        const shop = state.resellShops.find((s) => s.userUid === r.userUid);
+        return {
+          ...r,
+          sellerHandle: shop?.handle || r.sellerHandle,
+          shopName: shop?.shopName || r.shopName || r.sellerName,
+          shopCity: shop?.city || '',
+          shopWhatsapp: shop?.whatsapp || '',
+          shopLogo: shop?.logoUrl || '',
+          shopBanner: shop?.bannerColor || 'navy',
+        };
+      })
       .filter((r) => {
+        if (handleFilter && r.sellerHandle.toLowerCase() !== handleFilter) return false;
         if (cat && cat !== 'all' && r.category.toLowerCase() !== cat) return false;
         if (!q) return true;
         return (
           r.productName.toLowerCase().includes(q) ||
           r.category.toLowerCase().includes(q) ||
           r.sellerName.toLowerCase().includes(q) ||
+          r.shopName.toLowerCase().includes(q) ||
+          r.sellerHandle.toLowerCase().includes(q) ||
           r.resellCode.toLowerCase().includes(q) ||
+          (r.sourceDomain ?? '').toLowerCase().includes(q) ||
           r.note.toLowerCase().includes(q)
         );
       })
-      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
-      .map((r) => ({ ...r }));
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
   },
 
   async getResellListingByCode(code: string) {
     const clean = code.trim().toUpperCase();
     if (!clean) return null;
     const found = state.resellListings.find((r) => r.resellCode.toUpperCase() === clean);
-    return found ? { ...found } : null;
+    if (!found) return null;
+    const shop = state.resellShops.find((s) => s.userUid === found.userUid);
+    return {
+      ...found,
+      sellerHandle: shop?.handle || found.sellerHandle,
+      shopName: shop?.shopName || found.shopName || found.sellerName,
+      shopCity: shop?.city || '',
+      shopWhatsapp: shop?.whatsapp || '',
+      shopLogo: shop?.logoUrl || '',
+      shopBanner: shop?.bannerColor || 'navy',
+    };
   },
 
   async createOrUpdateResellListing(params: {
     userUid: string;
     sellerName?: string;
+    sellerHandle?: string;
+    shopName?: string;
     productId?: number;
     resellPrice: number;
     note?: string;
     isPublished?: boolean;
+    isExternal?: boolean;
+    sourceUrl?: string;
+    sourceDomain?: string;
     customProduct?: {
       name: string;
       category: string;
@@ -696,8 +891,38 @@ export const memoryStore = {
       stock?: number;
     };
   }) {
-    const cleanSellerName = (params.sellerName ?? '').trim().slice(0, 60) || 'Kartx Reseller';
+    // Auto-ensure every seller has their own shop account on first publish
+    let shop = state.resellShops.find((s) => s.userUid === params.userUid);
+    const desiredName = (params.shopName || params.sellerName || '').trim().slice(0, 60) || 'Kartx Seller Shop';
+    if (!shop) {
+      const slugBase = (params.sellerHandle || desiredName)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 28) || 'seller';
+      let uniqueHandle = slugBase;
+      let idx = 2;
+      while (state.resellShops.some((s) => s.handle.toLowerCase() === uniqueHandle.toLowerCase())) {
+        uniqueHandle = `${slugBase}-${idx++}`;
+      }
+      shop = {
+        userUid: params.userUid,
+        handle: uniqueHandle,
+        shopName: desiredName,
+        tagline: 'Verified seller storefront on Kartx Reseller Hub.',
+        city: '',
+        whatsapp: '',
+        logoUrl: '',
+        bannerColor: 'navy',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+      state.resellShops.push(shop);
+    }
+
+    const cleanSellerName = shop.shopName;
     const isPublished = params.isPublished !== undefined ? Boolean(params.isPublished) : true;
+    const isExternal = Boolean(params.isExternal);
     let product = params.productId ? state.products.find((p) => p.id === params.productId) : undefined;
     let isCustom = false;
     let effectiveBasePrice = product?.price ?? 0;
@@ -716,19 +941,20 @@ export const memoryStore = {
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-+|-+$/g, '')
         .slice(0, 60) || 'seller-item';
+      const srcLabel = params.sourceDomain ? ` · Sourced from ${params.sourceDomain}` : '';
       const newProduct: MemProduct = {
         id: newProductId,
         slug: `${slugBase}-${newProductId}`,
         name: customName,
         description:
           (params.customProduct.description ?? params.note ?? '').trim().slice(0, 500) ||
-          `Listed directly by verified seller ${cleanSellerName} on Kartx Reseller Marketplace.`,
+          `Listed by ${cleanSellerName} (@${shop.handle})${srcLabel} on Kartx Reseller Marketplace.`,
         price: sellPrice,
         originalPrice: Math.round(sellPrice * 1.2),
         imageUrl: safeImage,
         stock: Math.max(1, Math.min(500, Math.round(params.customProduct.stock ?? 50))),
         category: customCat,
-        specs: `Seller Listing · Offered by ${cleanSellerName} · Verified Kartx Checkout`,
+        specs: `Shop: ${cleanSellerName} (@${shop.handle})${srcLabel} · Verified Kartx Checkout`,
         rating: 4.7,
         reviewCount: 0,
         isFeatured: false,
@@ -754,9 +980,17 @@ export const memoryStore = {
       existing.resellPrice = cleanPrice;
       existing.profitPerUnit = profitPerUnit;
       existing.sellerName = cleanSellerName;
+      existing.sellerHandle = shop.handle;
+      existing.shopName = shop.shopName;
       existing.isPublished = isPublished;
       existing.note = (params.note ?? existing.note).slice(0, 240);
-      return { ...existing };
+      return {
+        ...existing,
+        shopCity: shop.city,
+        shopWhatsapp: shop.whatsapp,
+        shopLogo: shop.logoUrl,
+        shopBanner: shop.bannerColor,
+      };
     }
 
     const codeSuffix = `${Date.now().toString(36).slice(-3)}${Math.random().toString(36).slice(2, 5)}`.toUpperCase();
@@ -764,6 +998,8 @@ export const memoryStore = {
       id: state.seq.resell++,
       userUid: params.userUid,
       sellerName: cleanSellerName,
+      sellerHandle: shop.handle,
+      shopName: shop.shopName,
       resellCode: `RS-${codeSuffix}`,
       isPublished,
       productId: product.id,
@@ -776,18 +1012,36 @@ export const memoryStore = {
       soldCount: 0,
       totalEarned: 0,
       note: (params.note ?? '').slice(0, 240),
-      isCustom,
+      description: params.customProduct?.description?.slice(0, 500) || '',
+      stock: params.customProduct?.stock ?? 50,
+      isCustom: isCustom && !isExternal,
+      isExternal,
+      sourceUrl: params.sourceUrl?.slice(0, 1000) || '',
+      sourceDomain: params.sourceDomain?.slice(0, 80) || '',
       createdAt: new Date(),
     };
     state.resellListings.push(created);
-    return { ...created };
+    return {
+      ...created,
+      shopCity: shop.city,
+      shopWhatsapp: shop.whatsapp,
+      shopLogo: shop.logoUrl,
+      shopBanner: shop.bannerColor,
+    };
   },
 
   async setResellListingPublished(userUid: string, id: number, isPublished: boolean) {
     const existing = state.resellListings.find((r) => r.id === id && r.userUid === userUid);
     if (!existing) return null;
     existing.isPublished = Boolean(isPublished);
-    return { ...existing };
+    const shop = state.resellShops.find((s) => s.userUid === userUid);
+    return {
+      ...existing,
+      shopCity: shop?.city || '',
+      shopWhatsapp: shop?.whatsapp || '',
+      shopLogo: shop?.logoUrl || '',
+      shopBanner: shop?.bannerColor || 'navy',
+    };
   },
 
   async recordResellSale(userUid: string, id: number, quantity = 1) {
@@ -796,7 +1050,14 @@ export const memoryStore = {
     const qty = Math.max(1, Math.min(50, Math.floor(quantity)));
     existing.soldCount += qty;
     existing.totalEarned += existing.profitPerUnit * qty;
-    return { ...existing };
+    const shop = state.resellShops.find((s) => s.userUid === userUid);
+    return {
+      ...existing,
+      shopCity: shop?.city || '',
+      shopWhatsapp: shop?.whatsapp || '',
+      shopLogo: shop?.logoUrl || '',
+      shopBanner: shop?.bannerColor || 'navy',
+    };
   },
 
   async recordResellPurchaseById(id: number, quantity = 1) {
@@ -805,7 +1066,14 @@ export const memoryStore = {
     const qty = Math.max(1, Math.min(50, Math.floor(quantity)));
     existing.soldCount += qty;
     existing.totalEarned += existing.profitPerUnit * qty;
-    return { ...existing };
+    const shop = state.resellShops.find((s) => s.userUid === existing.userUid);
+    return {
+      ...existing,
+      shopCity: shop?.city || '',
+      shopWhatsapp: shop?.whatsapp || '',
+      shopLogo: shop?.logoUrl || '',
+      shopBanner: shop?.bannerColor || 'navy',
+    };
   },
 
   async deleteResellListing(userUid: string, id: number) {

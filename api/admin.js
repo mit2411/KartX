@@ -138,8 +138,7 @@ async function handleUnlock(req, res) {
     if (candidates.length === 0) {
       sendJson(res, 409, {
         error:
-          'No database password configured in Vercel env yet. Use "Connect Live Supabase" below or add POSTGRES_PASSWORD / ADMIN_PASSWORD in Vercel Settings.',
-        needsConnect: true,
+          'No database password is configured in environment variables yet. Set POSTGRES_PASSWORD or ADMIN_PASSWORD in Vercel Settings.',
       });
       return;
     }

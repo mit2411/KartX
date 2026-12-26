@@ -2258,12 +2258,41 @@ export async function upsertSitePage(data: {
   return created;
 }
 
-// Reseller Hub Listings
+// Reseller Hub Shops & Listings
+export async function getResellShopByUid(userUid: string) {
+  return memoryStore.getResellShopByUid(userUid);
+}
+
+export async function getResellShopByHandle(handle: string) {
+  return memoryStore.getResellShopByHandle(handle);
+}
+
+export async function listResellShops() {
+  return memoryStore.listResellShops();
+}
+
+export async function upsertResellShop(params: {
+  userUid: string;
+  handle?: string;
+  shopName: string;
+  tagline?: string;
+  city?: string;
+  whatsapp?: string;
+  logoUrl?: string;
+  bannerColor?: string;
+}) {
+  return memoryStore.upsertResellShop(params);
+}
+
 export async function listResellListings(userUid: string) {
   return memoryStore.listResellListings(userUid);
 }
 
-export async function listPublishedResellListings(options?: { search?: string; category?: string }) {
+export async function listPublishedResellListings(options?: {
+  search?: string;
+  category?: string;
+  shopHandle?: string;
+}) {
   return memoryStore.listPublishedResellListings(options);
 }
 
@@ -2274,10 +2303,15 @@ export async function getResellListingByCode(code: string) {
 export async function createOrUpdateResellListing(params: {
   userUid: string;
   sellerName?: string;
+  sellerHandle?: string;
+  shopName?: string;
   productId?: number;
   resellPrice: number;
   note?: string;
   isPublished?: boolean;
+  isExternal?: boolean;
+  sourceUrl?: string;
+  sourceDomain?: string;
   customProduct?: {
     name: string;
     category: string;

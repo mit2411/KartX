@@ -46,13 +46,17 @@ import {
   createOrUpdateResellListing,
   deleteResellListing,
   getResellListingByCode,
+  getResellShopByHandle,
+  getResellShopByUid,
   listProducts,
   listProductsPaged,
   listPublishedResellListings,
   listResellListings,
+  listResellShops,
   recordResellPurchaseById,
   recordResellSale,
   setResellListingPublished,
+  upsertResellShop,
   listQuestionsForProduct,
   listRecentReviews,
   listReviewsForProduct,
@@ -396,7 +400,14 @@ function issueAdminToken(): string {
   return token;
 }
 
-function isValidAdminToken(_req: Request): boolean {
+function isValidAdminToken(req: Request): boolean {
+  const raw = req.headers['x-admin-token'];
+  if (typeof raw !== 'string' || raw.length < 32) return false;
+  const exp = adminSessions.get(raw);
+  if (!exp || exp < Date.now()) {
+    adminSessions.delete(raw);
+    return false;
+  }
   return true;
 }
 
@@ -2156,6 +2167,19 @@ app.use('/api/admin', async (req: Request, res: Response, next: NextFunction) =>
 // Admin password status, one-time claim (only when no env or stored password exists), unlock, change, and lock
 app.get('/api/admin/status', async (req: Request, res: Response) => {
   const envConfigured = Boolean(getEnvAdminPassword() || getEnvDatabasePassword());
+  const sbConnected = hasEnvSupabaseConfig();
+  let sbHost = '';
+  if (sbConnected) {
+    try {
+      const u =
+        cleanEnvSecret(process.env['SUPABASE_URL']) ||
+        cleanEnvSecret(process.env['VITE_SUPABASE_URL']) ||
+        cleanEnvSecret(process.env['NEXT_PUBLIC_SUPABASE_URL']);
+      if (u) sbHost = new URL(u).hostname;
+    } catch {
+      sbHost = '';
+    }
+  }
   try {
     const stored = await getStoredAdminPasswordHash();
     res.json({
@@ -2163,8 +2187,8 @@ app.get('/api/admin/status', async (req: Request, res: Response) => {
       hasCustomPassword: Boolean(stored || claimedAdminHash),
       claimed: Boolean(stored || claimedAdminHash),
       unlocked: isValidAdminToken(req),
-      supabaseConnected: false,
-      supabaseHost: '',
+      supabaseConnected: sbConnected,
+      supabaseHost: sbHost,
     });
   } catch {
     res.json({
@@ -2172,8 +2196,8 @@ app.get('/api/admin/status', async (req: Request, res: Response) => {
       hasCustomPassword: Boolean(claimedAdminHash),
       claimed: Boolean(claimedAdminHash),
       unlocked: isValidAdminToken(req),
-      supabaseConnected: false,
-      supabaseHost: '',
+      supabaseConnected: sbConnected,
+      supabaseHost: sbHost,
     });
   }
 });
@@ -2646,11 +2670,25 @@ app.get('/api/branches', (req: Request, res: Response) => {
   });
 });
 
-// Reseller Hub API (multi-account published marketplace + per-account management)
+// Reseller Hub API (multi-account seller shops + internet product import + published marketplace)
 function toPublicResellListing(
   row: Awaited<ReturnType<typeof listPublishedResellListings>>[number],
   viewerUid: string | null,
 ) {
+  const ext = row as {
+    isCustom?: boolean;
+    isExternal?: boolean;
+    sourceUrl?: string;
+    sourceDomain?: string;
+    sellerHandle?: string;
+    shopName?: string;
+    shopCity?: string;
+    shopWhatsapp?: string;
+    shopLogo?: string;
+    shopBanner?: string;
+    description?: string;
+    stock?: number;
+  };
   return {
     id: row.id,
     productId: row.productId,
@@ -2663,20 +2701,156 @@ function toPublicResellListing(
     soldCount: row.soldCount,
     totalEarned: viewerUid && row.userUid === viewerUid ? row.totalEarned : 0,
     note: row.note,
-    sellerName: row.sellerName || 'Kartx Reseller',
+    description: ext.description ?? '',
+    stock: ext.stock ?? 50,
+    sellerName: ext.shopName || row.sellerName || 'Kartx Reseller',
+    sellerHandle: ext.sellerHandle ?? '',
+    shopName: ext.shopName || row.sellerName || 'Kartx Reseller',
+    shopCity: ext.shopCity ?? '',
+    shopWhatsapp: ext.shopWhatsapp ?? '',
+    shopLogo: ext.shopLogo ?? '',
+    shopBanner: ext.shopBanner ?? 'navy',
     resellCode: row.resellCode,
     isPublished: row.isPublished !== false,
-    isCustom: Boolean((row as { isCustom?: boolean }).isCustom),
+    isCustom: Boolean(ext.isCustom),
+    isExternal: Boolean(ext.isExternal || ext.sourceUrl),
+    sourceUrl: ext.sourceUrl ?? '',
+    sourceDomain: ext.sourceDomain ?? '',
     isOwner: Boolean(viewerUid && row.userUid === viewerUid),
     createdAt: row.createdAt,
   };
 }
+
+function toPublicShop(shop: NonNullable<Awaited<ReturnType<typeof getResellShopByUid>>>) {
+  return {
+    handle: shop.handle,
+    shopName: shop.shopName,
+    tagline: shop.tagline,
+    city: shop.city,
+    whatsapp: shop.whatsapp,
+    logoUrl: shop.logoUrl,
+    bannerColor: shop.bannerColor,
+    productCount: shop.productCount,
+    totalOrders: shop.totalOrders,
+    createdAt: shop.createdAt,
+    updatedAt: shop.updatedAt,
+  };
+}
+
+// Public directory of all seller shop accounts
+app.get('/api/resell/shops', async (_req: Request, res: Response) => {
+  try {
+    const shops = await listResellShops();
+    res.json({ shops: shops.map((s) => toPublicShop({ ...s, totalListings: s.productCount })) });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to load seller shops.' });
+  }
+});
+
+// Public seller storefront by @handle
+app.get('/api/resell/shops/:handle', async (req: Request, res: Response) => {
+  const handle = String(req.params['handle'] ?? '').trim().toLowerCase().replace(/^@+/, '');
+  if (!handle) {
+    res.status(400).json({ error: 'Invalid shop handle.' });
+    return;
+  }
+  try {
+    const shop = await getResellShopByHandle(handle);
+    if (!shop) {
+      res.status(404).json({ error: 'Seller shop not found.' });
+      return;
+    }
+    const listings = await listPublishedResellListings({ shopHandle: shop.handle });
+    res.json({
+      shop: toPublicShop({ ...shop, totalListings: shop.productCount }),
+      listings: listings.map((row) => toPublicResellListing(row, null)),
+    });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to load seller shop.' });
+  }
+});
+
+// Current authenticated seller's shop account
+app.get('/api/resell/shop', requireAuth, async (req: AuthRequest, res: Response) => {
+  try {
+    const shop = await getResellShopByUid(req.user!.uid);
+    res.json({ shop: shop ? toPublicShop(shop) : null });
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to load your shop account.' });
+  }
+});
+
+app.put('/api/resell/shop', requireAuth, async (req: AuthRequest, res: Response) => {
+  const schema = z.object({
+    shopName: z.string().trim().min(2, 'Shop name must be at least 2 characters.').max(60),
+    handle: z.string().trim().max(36).optional(),
+    tagline: z.string().trim().max(140).optional(),
+    city: z.string().trim().max(50).optional(),
+    whatsapp: z.string().trim().max(20).optional(),
+    logoUrl: z.string().max(1_500_000).optional(),
+    bannerColor: z.enum(['navy', 'orange', 'emerald', 'violet', 'slate']).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid shop details.' });
+    return;
+  }
+  try {
+    const saved = await upsertResellShop({
+      userUid: req.user!.uid,
+      shopName: parsed.data.shopName,
+      handle: parsed.data.handle,
+      tagline: parsed.data.tagline,
+      city: parsed.data.city,
+      whatsapp: parsed.data.whatsapp,
+      logoUrl: sanitizeResellImageUrl(parsed.data.logoUrl),
+      bannerColor: parsed.data.bannerColor ?? 'navy',
+    });
+    res.json({ shop: toPublicShop(saved) });
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : 'Unable to save shop account.';
+    if (msg === 'HANDLE_TAKEN') {
+      res.status(409).json({ error: 'That shop handle is already taken by another seller. Try a different handle.' });
+      return;
+    }
+    res.status(500).json({ error: msg });
+  }
+});
+
+const importUrlLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many link fetch attempts. Please wait a moment.' },
+});
+
+// Fetch product metadata from an external internet product link (SSRF-protected)
+app.post('/api/resell/import-url', requireAuth, importUrlLimiter, async (req: AuthRequest, res: Response) => {
+  const rawUrl = String(req.body?.url ?? '').trim();
+  if (!rawUrl) {
+    res.status(400).json({ error: 'Please paste a product link to fetch.' });
+    return;
+  }
+  try {
+    const { fetchExternalProductMeta } = (await import('./api/_url-meta.js')) as {
+      fetchExternalProductMeta: (url: string) => Promise<Record<string, unknown>>;
+    };
+    const meta = await fetchExternalProductMeta(rawUrl);
+    res.json({ meta });
+  } catch (error) {
+    res.status(400).json({
+      error: error instanceof Error ? error.message : 'Unable to read details from that URL.',
+    });
+  }
+});
 
 // Public marketplace endpoint: shows all published listings from every account
 app.get('/api/resell/marketplace', async (req: Request, res: Response) => {
   try {
     const search = typeof req.query['search'] === 'string' ? req.query['search'] : undefined;
     const category = typeof req.query['category'] === 'string' ? req.query['category'] : undefined;
+    const shopHandle = typeof req.query['shop'] === 'string' ? req.query['shop'] : undefined;
     let viewerUid: string | null = null;
     const authHeader = req.headers.authorization;
     if (authHeader && authHeader.startsWith('Bearer ')) {
@@ -2688,7 +2862,7 @@ app.get('/api/resell/marketplace', async (req: Request, res: Response) => {
         viewerUid = null;
       }
     }
-    const rows = await listPublishedResellListings({ search, category });
+    const rows = await listPublishedResellListings({ search, category, shopHandle });
     res.json({
       listings: rows.map((row) => toPublicResellListing(row, viewerUid)),
     });
@@ -2732,9 +2906,25 @@ function sanitizeResellImageUrl(raw?: string): string {
   return '';
 }
 
+function sanitizeSafeSourceUrl(raw?: string): { sourceUrl: string; sourceDomain: string } {
+  const value = String(raw ?? '').trim();
+  if (!value || value.length > 1000) return { sourceUrl: '', sourceDomain: '' };
+  try {
+    const u = new URL(value);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return { sourceUrl: '', sourceDomain: '' };
+    if (u.username || u.password) return { sourceUrl: '', sourceDomain: '' };
+    return {
+      sourceUrl: u.toString(),
+      sourceDomain: u.hostname.toLowerCase().replace(/^www\./, '').slice(0, 80),
+    };
+  } catch {
+    return { sourceUrl: '', sourceDomain: '' };
+  }
+}
+
 app.post('/api/resell/listings', requireAuth, async (req: AuthRequest, res: Response) => {
   const schema = z.object({
-    mode: z.enum(['catalog', 'custom']).optional(),
+    mode: z.enum(['catalog', 'custom', 'internet']).optional(),
     productId: z.number().int().positive().optional(),
     productName: z.string().trim().min(2).max(140).optional(),
     productImage: z.string().max(1_500_000).optional(),
@@ -2746,31 +2936,42 @@ app.post('/api/resell/listings', requireAuth, async (req: AuthRequest, res: Resp
     note: z.string().trim().max(240).optional(),
     isPublished: z.boolean().optional(),
     sellerName: z.string().trim().max(60).optional(),
+    sellerHandle: z.string().trim().max(36).optional(),
+    shopName: z.string().trim().max(60).optional(),
+    sourceUrl: z.string().trim().max(1000).optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid reseller listing data.' });
     return;
   }
-  const isCustom = parsed.data.mode === 'custom' || !parsed.data.productId;
+  const isExternal = parsed.data.mode === 'internet';
+  const isCustom = parsed.data.mode === 'custom' || isExternal || !parsed.data.productId;
   if (isCustom && !parsed.data.productName) {
-    res.status(400).json({ error: 'Please enter a product name for your custom listing.' });
+    res.status(400).json({ error: 'Please enter a product name for your listing.' });
     return;
   }
   try {
     const profile = await getUserByUid(req.user!.uid).catch(() => null);
     const derivedName =
+      parsed.data.shopName ||
       parsed.data.sellerName ||
       profile?.displayName ||
       (req.user!.email ? req.user!.email.split('@')[0] : '') ||
       'Kartx Reseller';
+    const safeSrc = isExternal ? sanitizeSafeSourceUrl(parsed.data.sourceUrl) : { sourceUrl: '', sourceDomain: '' };
     const listing = await createOrUpdateResellListing({
       userUid: req.user!.uid,
       sellerName: derivedName,
+      sellerHandle: parsed.data.sellerHandle,
+      shopName: parsed.data.shopName || derivedName,
       productId: isCustom ? undefined : parsed.data.productId,
       resellPrice: parsed.data.resellPrice,
       note: parsed.data.note,
       isPublished: parsed.data.isPublished ?? true,
+      isExternal,
+      sourceUrl: safeSrc.sourceUrl,
+      sourceDomain: safeSrc.sourceDomain,
       customProduct: isCustom
         ? {
             name: parsed.data.productName!,
