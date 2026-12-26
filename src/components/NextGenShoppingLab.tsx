@@ -442,7 +442,7 @@ export function NextGenShoppingLab() {
           <div
             role="tablist"
             aria-label="Shopping utility lab"
-            className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-xl overflow-x-auto no-scrollbar"
+            className="kartx-tab-bar no-scrollbar"
           >
             {tabs.map((t) => {
               const Icon = t.icon;
@@ -454,11 +454,7 @@ export function NextGenShoppingLab() {
                   type="button"
                   aria-selected={active}
                   onClick={() => setTab(t.id)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-white dark:bg-slate-900 text-[#1E3A8A] dark:text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                  }`}
+                  className="kartx-tab-btn"
                 >
                   <Icon className="w-3.5 h-3.5 shrink-0" />
                   <span>{t.label}</span>
@@ -469,7 +465,7 @@ export function NextGenShoppingLab() {
         </div>
 
         {/* Body */}
-        <div className="p-5 sm:p-6">
+        <div key={tab} className="p-5 sm:p-6 kartx-panel-in">
           {/* 1. SMART EMI & AFFORDABILITY CALCULATOR */}
           {tab === 'emi' && emiProduct && emiCalc && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -481,7 +477,7 @@ export function NextGenShoppingLab() {
                   <select
                     value={emiProduct.id}
                     onChange={(e) => setEmiProductId(Number(e.target.value))}
-                    className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-white"
+                    className="kartx-select"
                   >
                     {allProducts.filter((p) => p.stock > 0).slice(0, 80).map((p) => (
                       <option key={p.id} value={p.id}>
@@ -526,7 +522,7 @@ export function NextGenShoppingLab() {
                       step={5}
                       value={emiDownPct}
                       onChange={(e) => setEmiDownPct(Number(e.target.value))}
-                      className="w-full accent-[#F97316] cursor-pointer"
+                      className="kartx-range"
                     />
                   </div>
                   <div>
@@ -553,7 +549,7 @@ export function NextGenShoppingLab() {
                           step={0.5}
                           value={emiRate}
                           onChange={(e) => setEmiRate(Number(e.target.value))}
-                          className="flex-1 accent-[#F97316] cursor-pointer"
+                          className="kartx-range flex-1"
                         />
                         <span className="font-mono text-xs tabular-nums w-12 text-right">{emiRate}%</span>
                       </div>
@@ -598,7 +594,7 @@ export function NextGenShoppingLab() {
                 <button
                   type="button"
                   onClick={() => void addToCart(emiProduct, 1)}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#1E3A8A] hover:bg-[#172D6B] text-white text-xs font-bold cursor-pointer"
+                  className="kartx-btn-primary w-full px-4 py-2.5 text-xs"
                 >
                   <ShoppingBag className="w-3.5 h-3.5" />
                   Add Item to Bag
@@ -625,7 +621,7 @@ export function NextGenShoppingLab() {
                         setBargainResult(null);
                       }
                     }}
-                    className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-white"
+                    className="kartx-select"
                   >
                     {allProducts.filter((p) => p.stock > 0 && p.price >= 199).slice(0, 80).map((p) => (
                       <option key={p.id} value={p.id}>
@@ -649,14 +645,14 @@ export function NextGenShoppingLab() {
                     step={1}
                     value={Math.min(offerInput, bargainProduct.price)}
                     onChange={(e) => setOfferInput(Number(e.target.value))}
-                    className="w-full accent-[#F97316] cursor-pointer"
+                    className="kartx-range"
                   />
                 </div>
 
                 <button
                   type="button"
                   onClick={handleSubmitOffer}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#F97316] hover:bg-[#EA580C] text-white text-xs font-bold cursor-pointer"
+                  className="kartx-btn-accent w-full px-4 py-2.5 text-xs"
                 >
                   <Handshake className="w-4 h-4" />
                   Submit Offer
@@ -664,7 +660,7 @@ export function NextGenShoppingLab() {
 
                 {bargainResult && (
                   <div
-                    className={`rounded-xl border p-4 text-xs space-y-2 ${
+                    className={`kartx-drawer-in rounded-xl border p-4 text-xs space-y-2 ${
                       bargainResult.status === 'accepted'
                         ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200'
                         : bargainResult.status === 'counter'
@@ -763,7 +759,7 @@ export function NextGenShoppingLab() {
                     step={50}
                     value={giftMax}
                     onChange={(e) => setGiftMax(Number(e.target.value))}
-                    className="w-full accent-[#F97316] cursor-pointer"
+                    className="kartx-range"
                   />
                 </div>
 
@@ -866,7 +862,7 @@ export function NextGenShoppingLab() {
                   <select
                     value={listProductId}
                     onChange={(e) => setListProductId(Number(e.target.value))}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
+                    className="kartx-select text-xs"
                   >
                     {allProducts.slice(0, 80).map((p) => (
                       <option key={p.id} value={p.id}>
@@ -882,7 +878,7 @@ export function NextGenShoppingLab() {
                     value={listAssignee}
                     onChange={(e) => setListAssignee(e.target.value)}
                     placeholder="Shared / Name"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
+                    className="kartx-input text-xs py-2"
                   />
                 </div>
                 <div className="sm:col-span-3">
@@ -1016,7 +1012,7 @@ export function NextGenShoppingLab() {
                       <select
                         value={gstProductId}
                         onChange={(e) => setGstProductId(Number(e.target.value))}
-                        className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-white"
+                        className="kartx-select"
                       >
                         {allProducts.slice(0, 80).map((p) => (
                           <option key={p.id} value={p.id}>

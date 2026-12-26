@@ -260,12 +260,27 @@ function withAppBase(target: string): string {
 }
 
 export function AppProvider({ children }: { children: ReactNode }) {
-  const [locationStr, setLocationStr] = useState(
-    () => stripAppBase(window.location.pathname) + window.location.search,
-  );
-  const url = new URL(locationStr, window.location.origin);
-  const path = url.pathname;
-  const searchParams = url.searchParams;
+  const [locationStr, setLocationStr] = useState(() => {
+    try {
+      return stripAppBase(window.location.pathname) + window.location.search;
+    } catch {
+      return '/';
+    }
+  });
+  let path = '/';
+  let searchParams = new URLSearchParams();
+  try {
+    const safeOrigin =
+      window.location.origin && window.location.origin !== 'null'
+        ? window.location.origin
+        : 'https://kartx.local';
+    const url = new URL(locationStr.startsWith('/') ? locationStr : `/${locationStr}`, safeOrigin);
+    path = url.pathname || '/';
+    searchParams = url.searchParams;
+  } catch {
+    path = '/';
+    searchParams = new URLSearchParams();
+  }
 
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);

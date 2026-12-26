@@ -74,6 +74,7 @@ export function Header({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
   const searchWrapRef = useRef<HTMLDivElement | null>(null);
+  const mobileSearchWrapRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -81,7 +82,11 @@ export function Header({
       if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
         setAccountOpen(false);
       }
-      if (searchWrapRef.current && !searchWrapRef.current.contains(e.target as Node)) {
+      const inDesktopSearch =
+        searchWrapRef.current && searchWrapRef.current.contains(e.target as Node);
+      const inMobileSearch =
+        mobileSearchWrapRef.current && mobileSearchWrapRef.current.contains(e.target as Node);
+      if (!inDesktopSearch && !inMobileSearch) {
         setSearchFocused(false);
       }
     };
@@ -213,13 +218,13 @@ export function Header({
             <div ref={searchWrapRef} className="hidden sm:block relative flex-1 min-w-0 max-w-2xl">
               <form
                 onSubmit={handleSearch}
-                className="flex h-10 rounded-[10px] overflow-hidden bg-white dark:bg-[#1E293B] text-[#1F2937] dark:text-[#F1F5F9] border border-transparent focus-within:ring-2 focus-within:ring-[#F97316] shadow-inner transition-all"
+                className="flex h-10 rounded-[12px] overflow-hidden bg-white dark:bg-[#1E293B] text-[#1F2937] dark:text-[#F1F5F9] border border-white/20 dark:border-slate-700 focus-within:ring-2 focus-within:ring-[#F97316] focus-within:border-[#F97316] shadow-[0_2px_10px_rgba(15,23,42,0.16)] transition-all"
               >
                 <select
                   value={searchCat}
                   onChange={(e) => setSearchCat(e.target.value)}
                   aria-label="Search category"
-                  className="hidden md:block bg-slate-100 dark:bg-slate-800 border-r border-[#E5E7EB] dark:border-[#334155] px-3 text-xs font-semibold text-[#1F2937] dark:text-slate-200 focus:outline-none cursor-pointer max-w-[130px]"
+                  className="hidden md:block bg-slate-100 hover:bg-slate-200/80 dark:bg-slate-800 dark:hover:bg-slate-700/80 border-r border-[#E5E7EB] dark:border-[#334155] px-3 text-xs font-bold text-[#1F2937] dark:text-slate-100 focus:outline-none cursor-pointer max-w-[136px] transition-colors"
                 >
                   <option value="all">All</option>
                   {categories.map((c) => (
@@ -249,7 +254,7 @@ export function Header({
                         searchInputRef.current?.focus();
                       }}
                       aria-label="Clear search"
-                      className="p-1 rounded-md text-[#6B7280] hover:text-[#1F2937] dark:hover:text-white cursor-pointer"
+                      className="p-1.5 rounded-lg text-[#6B7280] hover:text-[#1F2937] hover:bg-slate-100 dark:hover:bg-slate-700 dark:hover:text-white cursor-pointer transition-colors"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -270,9 +275,10 @@ export function Header({
                 <button
                   type="submit"
                   aria-label="Search Kartx"
-                  className="px-4 bg-gradient-to-r from-[#F97316] to-orange-600 hover:from-orange-500 hover:to-[#F97316] text-white flex items-center justify-center transition-all cursor-pointer shrink-0"
+                  className="px-4 md:px-5 bg-gradient-to-r from-[#F97316] to-orange-600 hover:from-orange-500 hover:to-[#EA580C] active:scale-[0.97] text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.28)] transition-all cursor-pointer shrink-0 whitespace-nowrap"
                 >
-                  <Search className="w-4 h-4" />
+                  <Search className="w-4 h-4 shrink-0" />
+                  <span className="hidden md:inline">Search</span>
                 </button>
               </form>
 
@@ -284,14 +290,44 @@ export function Header({
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: 4, scale: 0.99 }}
                     transition={{ duration: 0.16, ease: 'easeOut' }}
-                    className="absolute left-0 right-0 mt-2 rounded-2xl bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-[#334155] shadow-2xl overflow-hidden z-50 text-[#1F2937] dark:text-[#F1F5F9]"
+                    className="kartx-drawer-in absolute left-0 right-0 mt-2 rounded-2xl bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-[#334155] shadow-2xl overflow-hidden z-50 text-[#1F2937] dark:text-[#F1F5F9]"
                   >
                     {suggestions.length === 0 ? (
-                      <div className="px-4 py-4 text-xs text-[#6B7280] dark:text-[#94A3B8]">
-                        No instant matches for &ldquo;{searchText.trim()}&rdquo;. Press Enter to search all items.
+                      <div className="px-4 py-4 flex items-center justify-between gap-3">
+                        <span className="text-xs text-[#6B7280] dark:text-[#94A3B8]">
+                          No instant matches for &ldquo;{searchText.trim()}&rdquo;.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSearchFocused(false);
+                            onNavigate(`/search?q=${encodeURIComponent(searchText.trim())}`);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-[#1E3A8A] hover:bg-[#172D6B] text-white text-xs font-bold whitespace-nowrap cursor-pointer active:scale-[0.97] transition"
+                        >
+                          Search all
+                        </button>
                       </div>
                     ) : (
                       <div className="py-1.5">
+                        <div className="px-3.5 py-1.5 border-b border-gray-100 dark:border-slate-800 flex items-center justify-between">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-[#6B7280] dark:text-[#94A3B8]">
+                            Top matches
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSearchFocused(false);
+                              const qs = new URLSearchParams();
+                              qs.set('q', searchText.trim());
+                              if (searchCat !== 'all') qs.set('cat', searchCat);
+                              onNavigate(`/search?${qs.toString()}`);
+                            }}
+                            className="text-[11px] font-bold text-[#F97316] hover:underline cursor-pointer"
+                          >
+                            View all results
+                          </button>
+                        </div>
                         {suggestions.map((item) => (
                           <button
                             key={item.id}
@@ -300,7 +336,7 @@ export function Header({
                               setSearchFocused(false);
                               onNavigate(`/product/${item.id}`);
                             }}
-                            className="w-full px-3.5 py-2 flex items-center gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors text-left cursor-pointer"
+                            className="w-full px-3.5 py-2.5 flex items-center gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/80 transition-colors text-left cursor-pointer"
                           >
                             <div className="w-10 h-10 rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-800 shrink-0">
                               <ProductMedia imageUrl={item.imageUrl} alt={item.name} />
@@ -512,33 +548,106 @@ export function Header({
             </div>
           </div>
 
-          {/* Mobile Search Row */}
-          <form onSubmit={handleSearch} className="sm:hidden px-3 pb-2.5">
-              <div className="flex h-9 rounded-[10px] overflow-hidden bg-white dark:bg-[#1E293B] text-[#1F2937] dark:text-[#F1F5F9]">
+          {/* Mobile Search Row with Clear Button & Instant Suggestions */}
+          <div ref={mobileSearchWrapRef} className="sm:hidden relative px-3 pb-2.5">
+            <form onSubmit={handleSearch}>
+              <div className="flex h-10 rounded-[12px] overflow-hidden bg-white dark:bg-[#1E293B] text-[#1F2937] dark:text-[#F1F5F9] border border-white/20 dark:border-slate-700 focus-within:ring-2 focus-within:ring-[#F97316] shadow-inner transition-all">
                 <input
                   type="search"
                   value={searchText}
-                  onChange={(e) => setSearchText(e.target.value)}
-                  placeholder="Search Kartx..."
-                  className="flex-1 min-w-0 px-3 text-sm bg-transparent focus:outline-none"
+                  onFocus={() => setSearchFocused(true)}
+                  onChange={(e) => {
+                    setSearchText(e.target.value);
+                    setSearchFocused(true);
+                  }}
+                  placeholder="Search Kartx products..."
+                  className="flex-1 min-w-0 px-3.5 text-sm bg-transparent focus:outline-none"
                 />
+                {searchText && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchText('')}
+                    aria-label="Clear mobile search"
+                    className="px-2 text-[#6B7280] hover:text-[#1F2937] dark:hover:text-white flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
                 <button
                   type="submit"
                   aria-label="Search"
-                  className="px-3.5 bg-gradient-to-r from-[#F97316] to-orange-600 text-white flex items-center justify-center cursor-pointer"
+                  className="px-4 bg-gradient-to-r from-[#F97316] to-orange-600 hover:from-orange-500 hover:to-[#EA580C] active:scale-[0.97] text-white font-bold text-xs flex items-center justify-center gap-1 cursor-pointer transition-all shrink-0 whitespace-nowrap"
                 >
                   <Search className="w-4 h-4" />
+                  <span>Search</span>
                 </button>
               </div>
             </form>
+            <AnimatePresence>
+              {searchFocused && searchText.trim().length >= 1 && (
+                <motion.div
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: 4 }}
+                  transition={{ duration: 0.16, ease: 'easeOut' }}
+                  className="kartx-drawer-in absolute left-3 right-3 mt-1.5 rounded-2xl bg-white dark:bg-[#1E293B] border border-[#E5E7EB] dark:border-[#334155] shadow-2xl overflow-hidden z-50 text-[#1F2937] dark:text-[#F1F5F9]"
+                >
+                  {suggestions.length === 0 ? (
+                    <div className="px-3.5 py-3 flex items-center justify-between gap-2">
+                      <span className="text-xs text-[#6B7280] dark:text-[#94A3B8] truncate">
+                        Search &ldquo;{searchText.trim()}&rdquo;
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchFocused(false);
+                          onNavigate(`/search?q=${encodeURIComponent(searchText.trim())}`);
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-[#1E3A8A] text-white text-xs font-bold shrink-0 cursor-pointer"
+                      >
+                        Go
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="py-1">
+                      {suggestions.slice(0, 5).map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            setSearchFocused(false);
+                            onNavigate(`/product/${item.id}`);
+                          }}
+                          className="w-full px-3 py-2 flex items-center gap-2.5 hover:bg-slate-50 dark:hover:bg-slate-800 text-left cursor-pointer"
+                        >
+                          <div className="w-9 h-9 rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-800 shrink-0">
+                            <ProductMedia imageUrl={item.imageUrl} alt={item.name} />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-semibold truncate">{item.name}</p>
+                            <p className="text-[11px] text-[#6B7280] dark:text-[#94A3B8]">
+                              {item.category}
+                            </p>
+                          </div>
+                          <span className="text-xs font-bold tabular-nums text-[#1E3A8A] dark:text-[#0EA5E9] shrink-0">
+                            {formatMoney(item.price, currency)}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
         </div>
 
         {/* Sub-navigation bar */}
         <nav
           aria-label="Store categories"
-          className="hidden sm:block bg-[#162B66]/95 dark:bg-[#1E293B]/95 kartx-glass text-white/85 text-xs font-semibold overflow-x-auto no-scrollbar border-b border-white/10"
+          className="hidden sm:block bg-[#162B66]/95 dark:bg-[#1E293B]/95 kartx-glass text-white/90 text-xs font-semibold overflow-x-auto no-scrollbar border-b border-white/10"
         >
-          <div className="max-w-[1280px] mx-auto px-4 sm:px-5 h-10 flex items-center gap-2">
+          <div className="max-w-[1280px] mx-auto px-4 sm:px-5 h-11 flex items-center gap-1.5">
             {quickNavCategories.map((item) => {
               const Icon = item.icon;
               const active = isNavItemActive(item.path);
@@ -547,16 +656,20 @@ export function Header({
                   key={item.path}
                   type="button"
                   onClick={() => onNavigate(item.path)}
-                  className={`relative whitespace-nowrap shrink-0 cursor-pointer h-8 px-3 rounded-lg inline-flex items-center gap-1.5 transition-colors hover:text-white hover:bg-white/10 ${
-                    active ? 'text-[#F97316] bg-white/10' : ''
+                  className={`relative whitespace-nowrap shrink-0 cursor-pointer h-8 px-3 rounded-[9px] inline-flex items-center gap-1.5 border transition-all active:scale-[0.96] ${
+                    active
+                      ? 'text-white bg-[#F97316]/25 border-[#F97316]/60 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]'
+                      : 'border-white/10 hover:border-white/30 hover:text-white hover:bg-white/12'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <Icon
+                    className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-[#F97316]' : 'text-blue-200/90'}`}
+                  />
                   <span>{item.label}</span>
                   {active && (
                     <motion.span
                       layoutId="kartx-subnav-indicator"
-                      className="absolute -bottom-1 left-2 right-2 h-0.5 bg-[#F97316] rounded-full"
+                      className="absolute -bottom-[5px] left-2 right-2 h-0.5 bg-[#F97316] rounded-full"
                     />
                   )}
                 </button>

@@ -482,7 +482,7 @@ export function HomePage() {
             <button
               type="button"
               onClick={() => navigate('/shop')}
-              className="group inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-[#1E3A8A] dark:text-[#0EA5E9] hover:text-[#F97316] transition-colors cursor-pointer"
+              className="group inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] border border-[#1E3A8A]/20 dark:border-sky-500/30 bg-blue-50/70 dark:bg-sky-950/30 hover:bg-[#1E3A8A] hover:text-white dark:hover:bg-[#0EA5E9] dark:hover:text-slate-950 text-xs sm:text-sm font-bold text-[#1E3A8A] dark:text-[#0EA5E9] whitespace-nowrap cursor-pointer active:scale-[0.97] transition-all"
             >
               <span>See all products</span>
               <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
@@ -626,7 +626,7 @@ export function HomePage() {
           <button
             type="button"
             onClick={() => navigate('/coupons')}
-            className="px-3.5 py-1.5 rounded-lg bg-[#F97316] hover:bg-orange-600 text-xs font-bold text-white cursor-pointer transition-colors"
+            className="kartx-btn-accent px-4 py-2 text-xs font-bold whitespace-nowrap cursor-pointer active:scale-[0.97]"
           >
             Claim Offers
           </button>
@@ -660,7 +660,7 @@ export function HomePage() {
               <button
                 type="button"
                 onClick={() => navigate('/shop?maxPrice=1')}
-                className="group inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-emerald-700 dark:text-emerald-400 hover:text-[#F97316] whitespace-nowrap cursor-pointer"
+                className="group inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] border border-emerald-600/25 dark:border-emerald-500/35 bg-emerald-50/80 dark:bg-emerald-950/35 hover:bg-emerald-600 hover:text-white text-xs sm:text-sm font-bold text-emerald-700 dark:text-emerald-400 whitespace-nowrap cursor-pointer active:scale-[0.97] transition-all"
               >
                 <span>View all ₹1 deals</span>
                 <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
@@ -708,7 +708,7 @@ export function HomePage() {
               <button
                 type="button"
                 onClick={() => navigate('/shop?maxPrice=200')}
-                className="group inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-[#1E3A8A] dark:text-blue-400 hover:text-[#F97316] whitespace-nowrap cursor-pointer"
+                className="group inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] border border-[#1E3A8A]/20 dark:border-sky-500/30 bg-blue-50/70 dark:bg-sky-950/30 hover:bg-[#1E3A8A] hover:text-white dark:hover:bg-[#0EA5E9] dark:hover:text-slate-950 text-xs sm:text-sm font-bold text-[#1E3A8A] dark:text-[#0EA5E9] whitespace-nowrap cursor-pointer active:scale-[0.97] transition-all"
               >
                 <span>See all under ₹200</span>
                 <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
@@ -753,7 +753,7 @@ export function HomePage() {
             <button
               type="button"
               onClick={() => navigate('/shop')}
-              className="group inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-[#1E3A8A] dark:text-blue-400 hover:text-[#F97316] whitespace-nowrap cursor-pointer"
+              className="group inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] border border-[#F97316]/30 bg-orange-50/80 dark:bg-orange-950/30 hover:bg-[#F97316] hover:text-white text-xs sm:text-sm font-bold text-[#EA580C] dark:text-orange-400 whitespace-nowrap cursor-pointer active:scale-[0.97] transition-all"
             >
               <span>See all deals</span>
               <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
@@ -807,7 +807,7 @@ export function HomePage() {
               <button
                 type="button"
                 onClick={() => navigate('/shop')}
-                className="group inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-[#1E3A8A] dark:text-blue-400 hover:text-[#F97316] whitespace-nowrap cursor-pointer"
+                className="group inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] border border-[#1E3A8A]/20 dark:border-sky-500/30 bg-blue-50/70 dark:bg-sky-950/30 hover:bg-[#1E3A8A] hover:text-white dark:hover:bg-[#0EA5E9] dark:hover:text-slate-950 text-xs sm:text-sm font-bold text-[#1E3A8A] dark:text-[#0EA5E9] whitespace-nowrap cursor-pointer active:scale-[0.97] transition-all"
               >
                 <span>Shop all budget picks</span>
                 <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
@@ -848,7 +848,7 @@ export function HomePage() {
                 type="button"
                 onClick={() => scrollTrending(-1)}
                 aria-label="Scroll trending left"
-                className="w-8 h-8 rounded-full border border-gray-300 dark:border-slate-700 hover:bg-gray-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer"
+                className="w-9 h-9 rounded-[10px] border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-[#F97316] hover:text-[#F97316] flex items-center justify-center cursor-pointer active:scale-[0.95] transition-all"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
@@ -856,7 +856,7 @@ export function HomePage() {
                 type="button"
                 onClick={() => scrollTrending(1)}
                 aria-label="Scroll trending right"
-                className="w-8 h-8 rounded-full border border-gray-300 dark:border-slate-700 hover:bg-gray-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer"
+                className="w-9 h-9 rounded-[10px] border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-[#F97316] hover:text-[#F97316] flex items-center justify-center cursor-pointer active:scale-[0.95] transition-all"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
@@ -914,7 +914,7 @@ export function HomePage() {
               <button
                 type="button"
                 onClick={() => navigate(`/category/${row.slug}`)}
-                className="group inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-[#1E3A8A] dark:text-blue-400 hover:text-[#F97316] whitespace-nowrap cursor-pointer"
+                className="group inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] border border-[#1E3A8A]/20 dark:border-sky-500/30 bg-blue-50/70 dark:bg-sky-950/30 hover:bg-[#1E3A8A] hover:text-white dark:hover:bg-[#0EA5E9] dark:hover:text-slate-950 text-xs sm:text-sm font-bold text-[#1E3A8A] dark:text-[#0EA5E9] whitespace-nowrap cursor-pointer active:scale-[0.97] transition-all"
               >
                 <span>See all</span>
                 <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />
@@ -986,7 +986,7 @@ export function HomePage() {
                 <button
                   type="button"
                   onClick={() => navigate('/compare')}
-                  className="px-3.5 py-1.5 text-xs font-bold text-white bg-[#F97316] hover:bg-[#EA580C] rounded-lg cursor-pointer"
+                  className="kartx-btn-accent px-3.5 py-2 text-xs font-bold whitespace-nowrap cursor-pointer active:scale-[0.97]"
                 >
                   Compare ({compareIds.length}/3)
                 </button>
@@ -994,7 +994,7 @@ export function HomePage() {
               <button
                 type="button"
                 onClick={() => navigate('/shop')}
-                className="group inline-flex items-center gap-1 text-xs sm:text-sm font-semibold text-[#1E3A8A] dark:text-blue-400 hover:text-[#F97316] whitespace-nowrap cursor-pointer"
+                className="group inline-flex items-center gap-1.5 px-3.5 py-2 rounded-[10px] border border-[#1E3A8A]/20 dark:border-sky-500/30 bg-blue-50/70 dark:bg-sky-950/30 hover:bg-[#1E3A8A] hover:text-white dark:hover:bg-[#0EA5E9] dark:hover:text-slate-950 text-xs sm:text-sm font-bold text-[#1E3A8A] dark:text-[#0EA5E9] whitespace-nowrap cursor-pointer active:scale-[0.97] transition-all"
               >
                 <span>Explore all</span>
                 <ArrowRight className="w-3.5 h-3.5 transition-transform group-hover:translate-x-0.5" />

@@ -248,7 +248,7 @@ export function UniqueStoreFeatures() {
                 <button
                   type="button"
                   onClick={() => copyCode(activeSale.code, activeSale.name)}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-[#0F172A] font-mono text-sm font-bold hover:bg-amber-50 transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white text-[#0F172A] font-mono text-sm font-bold hover:bg-amber-50 active:scale-[0.98] transition-all shadow-sm cursor-pointer"
                 >
                   {copiedCode === activeSale.code ? (
                     <Check className="w-4 h-4 text-emerald-600" />
@@ -260,7 +260,7 @@ export function UniqueStoreFeatures() {
                 <button
                   type="button"
                   onClick={() => navigate('/shop')}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#F97316] hover:bg-[#EA580C] text-white text-sm font-bold transition-colors cursor-pointer"
+                  className="kartx-btn-accent px-5 py-2.5 rounded-xl text-sm"
                 >
                   <span>Shop Festival Deals</span>
                   <ArrowRight className="w-4 h-4" />
@@ -458,7 +458,7 @@ export function UniqueStoreFeatures() {
                     trackStoreEvent('budget_finder', `Opened ${item.title}`, item.path);
                     navigate(item.path);
                   }}
-                  className="group text-left p-4 rounded-xl border border-gray-200 dark:border-slate-700/80 bg-gray-50/70 dark:bg-slate-800/40 hover:border-[#F97316] dark:hover:border-[#F97316] transition-all cursor-pointer"
+                  className="group text-left p-4 rounded-xl border border-gray-200 dark:border-slate-700/80 bg-gray-50/70 dark:bg-slate-800/40 hover:border-[#F97316] dark:hover:border-[#F97316] hover:-translate-y-0.5 hover:shadow-md active:scale-[0.98] transition-all duration-150 cursor-pointer"
                 >
                   <span className={`w-10 h-10 rounded-xl flex items-center justify-center mb-3 ${item.accent}`}>
                     <Icon className="w-5 h-5" />

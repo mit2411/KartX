@@ -349,7 +349,7 @@ export function GroupBuyRooms() {
             <button
               type="button"
               onClick={() => setCreating((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-[#1E3A8A] hover:bg-[#172D6B] text-white text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              className="kartx-btn-primary px-4 py-2.5 text-xs whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               {creating ? 'Close Creator' : 'Start New Group'}
@@ -359,7 +359,7 @@ export function GroupBuyRooms() {
 
         {/* Inline Create Room Panel */}
         {creating && (
-          <div className="px-5 sm:px-6 py-4 bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+          <div className="kartx-drawer-in px-5 sm:px-6 py-4 bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
             <div className="md:col-span-6">
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
                 Choose Product for Group Deal
@@ -367,7 +367,7 @@ export function GroupBuyRooms() {
               <select
                 value={newProductId}
                 onChange={(e) => setNewProductId(Number(e.target.value))}
-                className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-white"
+                className="kartx-select"
               >
                 {allProducts.filter((p) => p.stock > 0).slice(0, 80).map((p) => (
                   <option key={p.id} value={p.id}>
@@ -383,7 +383,7 @@ export function GroupBuyRooms() {
               <select
                 value={newSplitMode}
                 onChange={(e) => setNewSplitMode(e.target.value as 'individual' | 'shared')}
-                className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm text-slate-900 dark:text-white"
+                className="kartx-select"
               >
                 <option value="shared">Shared Delivery (Split Bill)</option>
                 <option value="individual">Individual Delivery</option>
@@ -393,7 +393,7 @@ export function GroupBuyRooms() {
               <button
                 type="button"
                 onClick={handleCreateRoom}
-                className="w-full px-4 py-2.5 rounded-lg bg-[#F97316] hover:bg-[#EA580C] text-white text-xs font-bold whitespace-nowrap cursor-pointer"
+                className="kartx-btn-accent w-full px-4 py-2.5 text-xs whitespace-nowrap"
               >
                 Create 24h Room
               </button>
@@ -442,7 +442,7 @@ export function GroupBuyRooms() {
 
           {/* Right: Active Group Room Details & Split-Bill Calculator */}
           {activeRoom && activeProduct && roomMath && countdown && (
-            <div className="lg:col-span-8 space-y-6">
+            <div key={activeRoom.code} className="lg:col-span-8 space-y-6 kartx-panel-in">
               {/* Product + Timer Row */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="flex items-center gap-4 min-w-0">
@@ -554,7 +554,7 @@ export function GroupBuyRooms() {
                     </div>
                   </div>
 
-                  <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[168px] overflow-y-auto pr-1">
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[168px] overflow-y-auto pr-1 kartx-scroll">
                     {activeRoom.members.map((m) => (
                       <div key={m.id} className="py-2 flex items-center justify-between gap-2 text-xs">
                         <span className="text-slate-800 dark:text-slate-100 font-medium truncate">
@@ -652,7 +652,7 @@ export function GroupBuyRooms() {
                     <button
                       type="button"
                       onClick={handleShareWhatsApp}
-                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-800 dark:text-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
+                      className="kartx-btn-secondary px-3.5 py-2.5 text-xs whitespace-nowrap shrink-0"
                     >
                       {copiedCode === activeRoom.code ? (
                         <Check className="w-3.5 h-3.5 text-emerald-600" />
@@ -666,7 +666,7 @@ export function GroupBuyRooms() {
                     <button
                       type="button"
                       onClick={handleCheckoutShare}
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg bg-[#F97316] hover:bg-[#EA580C] text-white text-xs font-bold whitespace-nowrap cursor-pointer"
+                      className="kartx-btn-accent flex-1 px-4 py-2.5 text-xs whitespace-nowrap"
                     >
                       <ShoppingBag className="w-3.5 h-3.5" />
                       Buy My Share

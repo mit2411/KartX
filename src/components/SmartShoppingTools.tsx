@@ -530,7 +530,7 @@ export function SmartShoppingTools() {
           <div
             role="tablist"
             aria-label="Smart shopping tools"
-            className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-xl overflow-x-auto no-scrollbar"
+            className="kartx-tab-bar no-scrollbar"
           >
             {tabs.map((t) => {
               const Icon = t.icon;
@@ -542,11 +542,7 @@ export function SmartShoppingTools() {
                   type="button"
                   aria-selected={isActive}
                   onClick={() => setActiveTab(t.id)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                    isActive
-                      ? 'bg-white dark:bg-slate-900 text-[#1E3A8A] dark:text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                  }`}
+                  className="kartx-tab-btn"
                 >
                   <Icon className="w-3.5 h-3.5 shrink-0" />
                   <span>{t.label}</span>
@@ -567,7 +563,7 @@ export function SmartShoppingTools() {
         </div>
 
         {/* Workspace Body */}
-        <div className="p-5 sm:p-6">
+        <div key={activeTab} className="p-5 sm:p-6 kartx-panel-in">
           {/* 1. BUDGET BASKET AUTO-BUILDER */}
           {activeTab === 'budget' && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
@@ -583,7 +579,7 @@ export function SmartShoppingTools() {
                     step={50}
                     value={budget}
                     onChange={(e) => setBudget(Number(e.target.value))}
-                    className="w-full accent-[#F97316] cursor-pointer"
+                    className="kartx-range"
                   />
                   <div className="flex flex-wrap gap-1.5 mt-2.5">
                     {BUDGET_PRESETS.map((preset) => (
@@ -613,7 +609,7 @@ export function SmartShoppingTools() {
                       setBudgetCategory(e.target.value);
                       setShuffleSeed(0);
                     }}
-                    className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-white"
+                    className="kartx-select"
                   >
                     {categories.map((cat) => (
                       <option key={cat} value={cat}>
@@ -648,7 +644,7 @@ export function SmartShoppingTools() {
                   <button
                     type="button"
                     onClick={() => setShuffleSeed((s) => s + 1)}
-                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="kartx-btn-secondary px-4 py-2.5 text-xs whitespace-nowrap shrink-0"
                   >
                     <Shuffle className="w-3.5 h-3.5" />
                     Shuffle
@@ -657,7 +653,7 @@ export function SmartShoppingTools() {
                     type="button"
                     onClick={handleAddBasketToCart}
                     disabled={basketItems.length === 0}
-                    className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#1E3A8A] hover:bg-[#172D6B] text-white text-xs font-semibold transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                    className="kartx-btn-primary flex-1 px-4 py-2.5 text-xs whitespace-nowrap shrink-0"
                   >
                     <ShoppingBag className="w-3.5 h-3.5" />
                     Add All ({basketItems.length}) to Bag
@@ -841,7 +837,7 @@ export function SmartShoppingTools() {
                   type="button"
                   onClick={handleAddBundleToCart}
                   disabled={bundleProducts.length === 0}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#F97316] hover:bg-[#EA580C] text-white text-xs font-bold transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                  className="kartx-btn-accent w-full px-4 py-2.5 text-xs whitespace-nowrap"
                 >
                   <ShoppingBag className="w-3.5 h-3.5" />
                   Add Bundle to Bag
@@ -861,7 +857,7 @@ export function SmartShoppingTools() {
                   <select
                     value={prodA.id}
                     onChange={(e) => setCompareA(Number(e.target.value))}
-                    className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-white"
+                    className="kartx-select"
                   >
                     {allProducts.slice(0, 80).map((p) => (
                       <option key={p.id} value={p.id}>
@@ -877,7 +873,7 @@ export function SmartShoppingTools() {
                   <select
                     value={prodB.id}
                     onChange={(e) => setCompareB(Number(e.target.value))}
-                    className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-white"
+                    className="kartx-select"
                   >
                     {allProducts.slice(0, 80).map((p) => (
                       <option key={p.id} value={p.id}>
@@ -1016,7 +1012,7 @@ export function SmartShoppingTools() {
                         setWatchTarget(Math.max(1, Math.round(next.price * 0.85)));
                       }
                     }}
-                    className="w-full px-3 py-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm text-slate-900 dark:text-white"
+                    className="kartx-select"
                   >
                     {allProducts.slice(0, 80).map((p) => (
                       <option key={p.id} value={p.id}>
@@ -1042,7 +1038,7 @@ export function SmartShoppingTools() {
                     step={1}
                     value={Math.min(watchTarget, selectedWatchProd.price)}
                     onChange={(e) => setWatchTarget(Number(e.target.value))}
-                    className="w-full accent-[#F97316] cursor-pointer"
+                    className="kartx-range"
                   />
                 </div>
 
