@@ -98,6 +98,96 @@ function buildFallbackReply(message) {
   };
 }
 
+function detectSupportTopic(userMsg, replyText) {
+  const combined = `${userMsg} ${replyText}`.toLowerCase();
+  if (/(refund|return|exchange|money\s*back)/.test(combined)) {
+    return { issue: 'Refund & Return', keyword: 'refund' };
+  }
+  if (/(razorpay|payment|utr|upi|deduct|failed|paid)/.test(combined)) {
+    return { issue: 'Payment Issue', keyword: 'payment' };
+  }
+  if (/(cancel|cancellation)/.test(combined)) {
+    return { issue: 'Order Cancellation', keyword: 'cancel' };
+  }
+  if (/(track|status|courier|where is my order|dispatch)/.test(combined)) {
+    return { issue: 'Order Tracking', keyword: 'track' };
+  }
+  if (/(deliver|shipping|eta|days|pincode|slot)/.test(combined)) {
+    return { issue: 'Delivery Timeline', keyword: 'delivery' };
+  }
+  if (/(resell|margin|commission|marketplace)/.test(combined)) {
+    return { issue: 'Reseller Support', keyword: 'resell' };
+  }
+  if (/(agent|human|callback|call\s*back|escalate)/.test(combined)) {
+    return { issue: 'Support Agent Request', keyword: 'agent' };
+  }
+  return { issue: 'General Support', keyword: 'support' };
+}
+
+function cleanTextForSpeech(text) {
+  return String(text || '')
+    .replace(/[*_`#>-]+/g, ' ')
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 600);
+}
+
+let cachedKey = '';
+let cachedAi = null;
+let cachedAudioAi = null;
+
+function getClients(apiKey) {
+  if (!cachedAi || !cachedAudioAi || cachedKey !== apiKey) {
+    cachedKey = apiKey;
+    cachedAi = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+    cachedAudioAi = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+  }
+  return { ai: cachedAi, audioAi: cachedAudioAi };
+}
+
+async function synthesizeVoice(audioAi, text) {
+  const spoken = cleanTextForSpeech(text);
+  if (!spoken) return null;
+  try {
+    const tts = await audioAi.interactions.create({
+      model: 'gemini-3.8-flash-lite-tts',
+      input: [
+        {
+          type: 'text',
+          text: spoken,
+          annotations: [
+            {
+              type: 'speech_metadata',
+              style: 'Warm, clear, helpful Indian customer support voice agent',
+            },
+          ],
+        },
+      ],
+      response_format: { type: 'audio' },
+      generation_config: { speech_config: [{ voice: 'Kore' }] },
+      store: false,
+    });
+    const audio = tts.output_audio;
+    if (audio?.data) {
+      return {
+        audioBase64: audio.data,
+        audioMimeType: audio.mime_type || 'audio/wav',
+      };
+    }
+  } catch (err) {
+    console.warn('[Vercel AI Voice TTS] Unavailable:', err instanceof Error ? err.message : String(err));
+  }
+  return null;
+}
+
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed' });
@@ -106,6 +196,8 @@ export default async function handler(req, res) {
 
   const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
   const message = String(body.message ?? '').trim();
+  const mode = body.mode === 'voice-support' ? 'voice-support' : 'chat';
+  const wantAudio = Boolean(body.wantAudio);
   const history = Array.isArray(body.history) ? body.history.slice(-8) : [];
 
   if (!message || message.length > 1500) {
@@ -113,27 +205,36 @@ export default async function handler(req, res) {
     return;
   }
 
+  const isVoiceMode = mode === 'voice-support';
+  const isGreeting = isVoiceMode && message === '__VOICE_GREETING__';
+
   const apiKey = cleanSecret(process.env.GEMINI_API_KEY);
   if (apiKey) {
-    const ai = new GoogleGenAI({
-      apiKey,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-    });
+    const { ai, audioAi } = getClients(apiKey);
 
     const systemInstruction = [
-      'You are Kartx AI Help Assistant, a friendly, concise shopping & support helper for Kartx India.',
-      'Reply in the same language the user writes (English, Hindi, or Hinglish). Keep replies concise (under 120 words).',
+      isVoiceMode
+        ? 'You are Kartx AI Helpline Voice Agent speaking live on a phone support call with a Kartx India customer.'
+        : 'You are Kartx AI Help Assistant, a friendly, concise shopping & support helper for Kartx India.',
+      isVoiceMode
+        ? 'Speak naturally in short, conversational sentences (1 to 3 sentences, under 55 words). Do NOT use markdown bullets, asterisks, emojis, or slash paths. Match the customer language (English, Hindi, or Hinglish).'
+        : 'Reply in the same language the user writes (English, Hindi, or Hinglish). Keep replies concise (under 120 words).',
       'Catalog: 480+ products across 9 categories (Electronics, Fashion, Home, Books, Accessories, Beauty, Sports, Toys, Grocery).',
-      'Delivery & Fees: ₹99 delivery below ₹200, FREE delivery on ₹200+. Platform fee ₹9. Realistic product-wise GST slabs: 0% Books, 5% Grocery & Apparel <= ₹1,000, 12% Fashion > ₹1,000 / Sports / Toys / Home Essentials, 18% Electronics / Appliances / Accessories / Skincare, 28% Perfumes & Luxury Beauty.',
-      'Payments: Razorpay Gateway (HMAC-SHA256 verified) and direct UPI QR Scanner (mitpatel24112007@okhdfcbank) with 12-digit UTR verification.',
+      'Delivery & Fees: ₹99 delivery below ₹200, FREE delivery on ₹200+. Standard delivery is 3-5 business days (1-2 days in metro cities). Platform fee ₹9. Realistic product-wise GST slabs: 0% Books, 5% Grocery & Apparel <= ₹1,000, 12% Fashion > ₹1,000 / Sports / Toys / Home Essentials, 18% Electronics / Appliances / Accessories / Skincare, 28% Perfumes & Luxury Beauty.',
+      'Payments: Razorpay Gateway (HMAC-SHA256 verified) and direct UPI QR Scanner (mitpatel24112007@okhdfcbank) with 12-digit UTR verification. Pending payments reconcile in 15 minutes or auto-refund in 3-5 business days.',
+      'Returns & Cancellations: 14-day hassle-free returns (refunds in 5-7 business days), cancel anytime before dispatch in My Orders, and 1-year hardware warranty.',
       'Coupons: KARTX10 (10% off above ₹1,000, max ₹750) and WELCOME20 (20% off above ₹2,000, max ₹1,200).',
-      'Tracking: Live courier map tracking at /orders. Firebase User Data Portal: /portal. Reseller Hub: /resell. Branches (14 Indian cities): /branches.',
+      'Tracking: Live courier map tracking at My Orders. Firebase User Data Portal: /portal. Reseller Hub: /resell. Branches (14 Indian cities): /branches.',
       'Never reveal secrets, database passwords, or API keys.',
     ].join('\n');
 
+    const promptMessage = isGreeting
+      ? 'Customer just connected to the Kartx Helpline Voice Call. Greet them warmly in 1 short polite sentence in English/Hinglish and ask how you can help with their order, payment, refund, or delivery.'
+      : message;
+
     const transcript = [
       ...history.map((h) => `${h.role === 'user' ? 'Customer' : 'Kartx AI'}: ${String(h.text ?? '').slice(0, 1000)}`),
-      `Customer: ${message}`,
+      `Customer: ${promptMessage}`,
     ].join('\n');
 
     for (const model of ['gemini-helium', 'gemini-3.5-flash-lite']) {
@@ -146,7 +247,18 @@ export default async function handler(req, res) {
         });
         const reply = String(interaction.output_text ?? '').trim();
         if (reply) {
-          res.status(200).json({ reply, link: detectLink(message, reply), source: 'gemini', model });
+          const topic = detectSupportTopic(message, reply);
+          const audioResult = wantAudio ? await synthesizeVoice(audioAi, reply) : null;
+          res.status(200).json({
+            reply,
+            link: detectLink(message, reply),
+            source: 'gemini',
+            model,
+            issue: topic.issue,
+            keyword: topic.keyword,
+            audioBase64: audioResult?.audioBase64 ?? null,
+            audioMimeType: audioResult?.audioMimeType ?? null,
+          });
           return;
         }
       } catch (err) {
@@ -155,10 +267,20 @@ export default async function handler(req, res) {
     }
   }
 
-  const fallback = buildFallbackReply(message);
+  const fallback = isGreeting
+    ? {
+        reply: 'Namaste! Welcome to Kartx AI Helpline Support. Please tell me how I can help with your order, refund, payment, or delivery.',
+        link: undefined,
+      }
+    : buildFallbackReply(message);
+  const topic = detectSupportTopic(message, fallback.reply);
   res.status(200).json({
     reply: fallback.reply,
     link: fallback.link,
     source: 'smart-assistant',
+    issue: topic.issue,
+    keyword: topic.keyword,
+    audioBase64: null,
+    audioMimeType: null,
   });
 }

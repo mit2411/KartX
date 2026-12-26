@@ -1622,6 +1622,22 @@ export async function createHelpTicket(params: {
       }),
     );
   }
+  if (admin.phone) {
+    tasks.push(
+      sendSmsAuto({
+        to: admin.phone,
+        message: `Kartx Ticket #${ticket.id}: ${params.subject}`,
+      }),
+    );
+  }
+  if (admin.whatsapp) {
+    tasks.push(
+      sendWhatsAppAuto({
+        to: admin.whatsapp,
+        message: `Kartx Ticket #${ticket.id}: ${params.subject} — ${params.message.slice(0, 140)}`,
+      }),
+    );
+  }
   if (tasks.length > 0) {
     recordCommsResults(params.userUid, await Promise.all(tasks)).catch(() => {});
   }

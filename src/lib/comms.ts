@@ -74,7 +74,9 @@ export async function sendSmsAuto(params: { to: string; message: string }): Prom
   const fast2smsKey = readConfiguredEnv('FAST2SMS_API_KEY');
   const twilioSid = readConfiguredEnv('TWILIO_ACCOUNT_SID');
   const twilioToken = readConfiguredEnv('TWILIO_AUTH_TOKEN');
-  const twilioFrom = readConfiguredEnv('TWILIO_FROM_NUMBER');
+  const twilioFrom =
+    readConfiguredEnv('TWILIO_FROM_NUMBER') ||
+    readConfiguredEnv('TWILIO_PHONE_NUMBER');
 
   if (!params.to) {
     return { channel: 'sms', recipient: 'missing', content: params.message, status: 'skipped_no_recipient' };

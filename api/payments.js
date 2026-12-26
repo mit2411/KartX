@@ -16,6 +16,7 @@ import {
   verifyFirebaseUser,
   verifyHmacHex,
 } from './_shared.js';
+import { dispatchOrderComms } from './_comms.js';
 
 function getSubRoute(req) {
   const fromQuery = String(req.query?.__route || '').trim();
@@ -214,6 +215,7 @@ export default async function handler(req, res) {
                   method: 'DELETE',
                   headers: sb.headers,
                 }),
+                dispatchOrderComms({ sb, user, order, totals: body.order }),
               ]);
               sendJson(res, 200, {
                 verified: true,
@@ -237,6 +239,7 @@ export default async function handler(req, res) {
           // fall through
         }
       }
+      await dispatchOrderComms({ sb, user, order: body.order || { id: orderId }, totals: body.order }).catch(() => {});
       sendJson(res, 200, {
         verified: true,
         order: {
@@ -412,6 +415,7 @@ export default async function handler(req, res) {
                   method: 'DELETE',
                   headers: sb.headers,
                 }),
+                dispatchOrderComms({ sb, user, order, totals: body.order }),
               ]);
               sendJson(res, 200, {
                 verified: true,
@@ -436,6 +440,7 @@ export default async function handler(req, res) {
           // fall through
         }
       }
+      await dispatchOrderComms({ sb, user, order: body.order || { id: orderId }, totals: body.order }).catch(() => {});
       sendJson(res, 200, {
         verified: true,
         order: {

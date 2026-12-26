@@ -147,7 +147,7 @@ export function HelpCenterPage() {
           Kartx Help Center
         </h1>
         <p className="mt-1.5 text-sm text-gray-600 dark:text-slate-400">
-          Start an instant automated voice call with live text replies and auto-recording, or send a support ticket anytime.
+          Start an AI-powered support voice call with spoken Gemini replies and auto-recording, or send a support ticket anytime.
         </p>
       </div>
 
@@ -208,7 +208,7 @@ export function HelpCenterPage() {
           </form>
         </section>
 
-        {/* Fully Automatic Call Support Card */}
+        {/* Fully Automatic AI Voice Call Support Card */}
         <section className="kartx-card p-6 sm:p-7 space-y-5">
           <div className="flex items-center gap-3">
             <span className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#F97316] to-amber-500 text-white flex items-center justify-center shadow-sm">
@@ -216,10 +216,10 @@ export function HelpCenterPage() {
             </span>
             <div>
               <h2 className="font-display text-xl font-extrabold tracking-tight text-[#1F2937] dark:text-[#F1F5F9]">
-                Call Support
+                AI Voice Call Support
               </h2>
               <p className="text-xs text-[#6B7280] dark:text-[#94A3B8]">
-                Auto-replies, live recording &amp; instant ticket creation
+                Live speech recognition, AI voice replies &amp; auto-ticket creation
               </p>
             </div>
           </div>
@@ -231,21 +231,21 @@ export function HelpCenterPage() {
 
             <div className="space-y-1.5 max-w-sm">
               <p className="font-display font-bold text-[#1F2937] dark:text-[#F1F5F9]">
-                Instant In-Browser Support Line
+                Instant AI Voice Helpline
               </p>
               <p className="text-xs text-[#6B7280] dark:text-[#94A3B8] leading-relaxed">
-                Get immediate automated replies for order tracking, refunds, Razorpay payments,
-                delivery times, and cancellations — zero waiting required. Your call is recorded,
-                summarized, and saved as a ticket automatically.
+                Speak or type in English or Hindi/Hinglish for order tracking, refunds, Razorpay/UPI
+                payments, delivery times, and cancellations — our AI agent replies aloud with voice
+                and saves your recording &amp; support ticket automatically.
               </p>
             </div>
 
             <div className="flex flex-wrap justify-center gap-2 text-[11px] font-semibold text-[#1E3A8A] dark:text-[#0EA5E9]">
               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white dark:bg-slate-900 border border-[#E5E7EB] dark:border-[#334155]">
-                <Bot className="w-3.5 h-3.5" /> Auto-Reply Assistant
+                <Bot className="w-3.5 h-3.5" /> Spoken AI Voice Reply
               </span>
               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white dark:bg-slate-900 border border-[#E5E7EB] dark:border-[#334155]">
-                <Sparkles className="w-3.5 h-3.5" /> Auto-Ticket + Summary
+                <Sparkles className="w-3.5 h-3.5" /> Auto-Ticket + Recording
               </span>
             </div>
 

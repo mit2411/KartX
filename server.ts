@@ -140,6 +140,31 @@ function cleanEnvSecret(raw: string | undefined): string {
   return trimmed;
 }
 
+let cachedGeminiKey = '';
+let cachedGeminiAi: GoogleGenAI | null = null;
+let cachedAudioAi: GoogleGenAI | null = null;
+
+function getGeminiClients(apiKey: string): { ai: GoogleGenAI; audioAi: GoogleGenAI } {
+  if (!cachedGeminiAi || !cachedAudioAi || cachedGeminiKey !== apiKey) {
+    cachedGeminiKey = apiKey;
+    cachedGeminiAi = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: { 'User-Agent': 'aistudio-build' },
+      },
+    });
+    // Audio transcription and TTS require v1beta (SDK 3.0+ defaults to v1).
+    cachedAudioAi = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: { 'User-Agent': 'aistudio-build' },
+      },
+    });
+  }
+  return { ai: cachedGeminiAi, audioAi: cachedAudioAi };
+}
+
 function getRazorpayCredentials() {
   const keyId =
     cleanEnvSecret(process.env['RAZORPAY_KEY_ID']) ||
@@ -2890,9 +2915,87 @@ function detectChatLink(userMsg: string, replyText: string): { label: string; pa
   return undefined;
 }
 
+function detectSupportTopic(userMsg: string, replyText: string): { issue: string; keyword: string } {
+  const combined = `${userMsg} ${replyText}`.toLowerCase();
+  if (/(refund|return|exchange|money\s*back)/.test(combined)) {
+    return { issue: 'Refund & Return', keyword: 'refund' };
+  }
+  if (/(razorpay|payment|utr|upi|deduct|failed|paid)/.test(combined)) {
+    return { issue: 'Payment Issue', keyword: 'payment' };
+  }
+  if (/(cancel|cancellation)/.test(combined)) {
+    return { issue: 'Order Cancellation', keyword: 'cancel' };
+  }
+  if (/(track|status|courier|where is my order|dispatch)/.test(combined)) {
+    return { issue: 'Order Tracking', keyword: 'track' };
+  }
+  if (/(deliver|shipping|eta|days|pincode|slot)/.test(combined)) {
+    return { issue: 'Delivery Timeline', keyword: 'delivery' };
+  }
+  if (/(resell|margin|commission|marketplace)/.test(combined)) {
+    return { issue: 'Reseller Support', keyword: 'resell' };
+  }
+  if (/(agent|human|callback|call\s*back|escalate)/.test(combined)) {
+    return { issue: 'Support Agent Request', keyword: 'agent' };
+  }
+  return { issue: 'General Support', keyword: 'support' };
+}
+
+function cleanTextForSpeech(text: string): string {
+  return text
+    .replace(/[*_`#>-]+/g, ' ')
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 600);
+}
+
+async function synthesizeSupportVoice(
+  audioAi: GoogleGenAI,
+  text: string,
+): Promise<{ audioBase64: string; audioMimeType: string } | null> {
+  const spoken = cleanTextForSpeech(text);
+  if (!spoken) return null;
+  try {
+    const ttsInteraction = await audioAi.interactions.create({
+      model: 'gemini-3.8-flash-lite-tts',
+      input: [
+        {
+          type: 'text',
+          text: spoken,
+          annotations: [
+            {
+              type: 'speech_metadata',
+              style: 'Warm, clear, helpful Indian customer support voice agent',
+            },
+          ],
+        },
+      ],
+      response_format: { type: 'audio' },
+      generation_config: {
+        speech_config: [{ voice: 'Kore' }],
+      },
+      store: false,
+    });
+    const audio = ttsInteraction.output_audio;
+    if (audio?.data) {
+      return {
+        audioBase64: audio.data,
+        audioMimeType: audio.mime_type || 'audio/wav',
+      };
+    }
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn('[Kartx AI Voice TTS] Unavailable, client speech fallback ready:', msg.slice(0, 180));
+  }
+  return null;
+}
+
 app.post('/api/chat', chatLimiter, async (req: Request, res: Response) => {
   const schema = z.object({
     message: z.string().trim().min(1).max(1500),
+    mode: z.enum(['chat', 'voice-support']).optional().default('chat'),
+    wantAudio: z.boolean().optional().default(false),
     history: z
       .array(
         z.object({
@@ -2909,7 +3012,9 @@ app.post('/api/chat', chatLimiter, async (req: Request, res: Response) => {
     return;
   }
 
-  const { message, history = [] } = parsed.data;
+  const { message, mode, wantAudio, history = [] } = parsed.data;
+  const isVoiceMode = mode === 'voice-support';
+  const isGreeting = isVoiceMode && message === '__VOICE_GREETING__';
 
   // Always gather live catalog & reseller context so both Gemini AI and fallback give accurate real data
   const cleanSearchTerms = message
@@ -2920,13 +3025,14 @@ app.post('/api/chat', chatLimiter, async (req: Request, res: Response) => {
     .trim();
 
   const [matchingProducts, publishedResell] = await Promise.all([
-    listProducts({ search: cleanSearchTerms || message, sort: 'rating' }).catch(() => []),
-    listPublishedResellListings().catch(() => []),
+    isGreeting ? Promise.resolve([]) : listProducts({ search: cleanSearchTerms || message, sort: 'rating' }).catch(() => []),
+    isGreeting ? Promise.resolve([]) : listPublishedResellListings().catch(() => []),
   ]);
   const topMatches = matchingProducts.slice(0, 6);
 
   const apiKey = cleanEnvSecret(process.env['GEMINI_API_KEY']);
   if (apiKey) {
+    const { ai, audioAi } = getGeminiClients(apiKey);
     const catalogSnippet =
       topMatches.length > 0
         ? topMatches
@@ -2937,34 +3043,35 @@ app.post('/api/chat', chatLimiter, async (req: Request, res: Response) => {
     const branchSnippet = STORE_BRANCHES.map((b) => `${b.city} (${b.pincode})`).join(', ');
 
     const systemInstruction = [
-      'You are Kartx AI Help Assistant, a friendly, concise shopping & support helper for Kartx India.',
-      'Reply in the same language the user writes (English, Hindi, or Hinglish). Keep replies clear, helpful, and under 120 words unless they ask for details.',
+      isVoiceMode
+        ? 'You are Kartx AI Helpline Voice Agent speaking live on a phone support call with a Kartx India customer.'
+        : 'You are Kartx AI Help Assistant, a friendly, concise shopping & support helper for Kartx India.',
+      isVoiceMode
+        ? 'Speak naturally in short, conversational sentences (1 to 3 sentences, under 55 words). Do NOT use markdown bullets, asterisks, emojis, or slash paths (say "My Orders section" instead of "/orders"). Match the customer language (English, Hindi, or Hinglish).'
+        : 'Reply in the same language the user writes (English, Hindi, or Hinglish). Keep replies clear, helpful, and under 120 words unless they ask for details.',
       'Store facts:',
       '- Catalog: 480+ curated products across 9 categories (Electronics, Fashion, Home, Books, Accessories, Beauty, Sports, Toys, Grocery).',
-      '- Payments: Razorpay Gateway (Cards/UPI/Netbanking with HMAC-SHA256 verification) and direct UPI QR Scanner (mitpatel24112007@okhdfcbank) with 12-digit UTR verification.',
+      '- Payments: Razorpay Gateway (Cards/UPI/Netbanking with HMAC-SHA256 verification) and direct UPI QR Scanner (mitpatel24112007@okhdfcbank) with 12-digit UTR verification. Pending payments reconcile within 15 minutes or auto-refund in 3-5 business days.',
       '- Coupons: KARTX10 (10% off above ₹1,000, max ₹750) and WELCOME20 (20% off above ₹2,000, max ₹1,200).',
-      '- Delivery, GST & Tracking: ₹99 delivery fee on orders below ₹200, FREE delivery on orders ₹200 and above. Platform fee is ₹9 per order. Realistic per-product Indian GST slabs apply (0% Books, 5% Grocery & apparel ≤₹1,000, 12% Fashion >₹1,000 / Home / Sports / Toys, 18% Electronics / Accessories / Skincare, 28% Luxury Perfumes) with HSN codes, CGST+SGST split, and optional Buyer GSTIN on invoices. Live courier map tracking at /orders -> Track Order.',
-      '- Returns & Warranty: 14-day hassle-free returns and 1-year warranty on hardware.',
+      '- Delivery, GST & Tracking: ₹99 delivery fee on orders below ₹200, FREE delivery on orders ₹200 and above. Standard delivery is 3-5 business days (1-2 days in metro cities). Platform fee is ₹9 per order. Realistic per-product Indian GST slabs apply (0% Books, 5% Grocery & apparel ≤₹1,000, 12% Fashion >₹1,000 / Home / Sports / Toys, 18% Electronics / Accessories / Skincare, 28% Luxury Perfumes) with HSN codes, CGST+SGST split, and optional Buyer GSTIN on invoices. Live courier map tracking at My Orders -> Track Order.',
+      '- Returns, Cancellations & Warranty: 14-day hassle-free returns (refunds in 5-7 business days), cancel anytime before dispatch in My Orders, and 1-year hardware warranty.',
       '- Loyalty & Referrals: 100 pts on signup, 2 pts per ₹100 spent, 150 pts per referral (redeem up to 25% of subtotal), plus Kartx Coins & No-Cost EMI.',
-      `- Reseller Hub (/resell): Sellers can pick any product from the 480+ catalog OR upload their own custom product (name, photo, price), publish to the live multi-account Marketplace (${publishedResell.length} published listing(s) active now), share WhatsApp links, and track profits.`,
+      `- Reseller Hub (Reseller Marketplace): Sellers can pick any product from the 480+ catalog OR upload their own custom product (name, photo, price), publish to the live multi-account Marketplace (${publishedResell.length} published listing(s) active now), share WhatsApp links, and track profits.`,
       '- Firebase User Data Portal (/portal): Users can sign in with Firebase ID & Password to inspect, refresh, and export all saved orders, cart, wishlist, addresses, reviews, tickets, reseller listings, and notifications.',
       `- Branches (/branches): 14 hubs across India — ${branchSnippet}.`,
-      '- Support: Users can raise tickets or place recorded voice support calls at /help-center. Never reveal server secrets, database passwords, or API keys.',
+      '- Support: Ending the call automatically saves the audio recording and creates a support ticket for our operations team. Never reveal server secrets, database passwords, or API keys.',
       'Relevant catalog matches for this message:',
       catalogSnippet,
     ].join('\n');
 
+    const promptMessage = isGreeting
+      ? 'Customer just connected to the Kartx Helpline Voice Call. Greet them warmly in 1 short polite sentence in English/Hinglish and ask how you can help with their order, payment, refund, or delivery.'
+      : message;
+
     const conversationTranscript = [
       ...history.slice(-8).map((h) => `${h.role === 'user' ? 'Customer' : 'Kartx AI'}: ${h.text}`),
-      `Customer: ${message}`,
+      `Customer: ${promptMessage}`,
     ].join('\n');
-
-    const ai = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: { 'User-Agent': 'aistudio-build' },
-      },
-    });
 
     const modelsToTry = ['gemini-helium', 'gemini-3.5-flash-lite'];
     for (const model of modelsToTry) {
@@ -2977,11 +3084,18 @@ app.post('/api/chat', chatLimiter, async (req: Request, res: Response) => {
         });
         const reply = (interaction.output_text ?? '').trim();
         if (reply) {
+          const topic = detectSupportTopic(message, reply);
+          const audioResult =
+            wantAudio ? await synthesizeSupportVoice(audioAi, reply) : null;
           res.json({
             reply,
             link: detectChatLink(message, reply),
             source: 'gemini',
             model,
+            issue: topic.issue,
+            keyword: topic.keyword,
+            audioBase64: audioResult?.audioBase64 ?? null,
+            audioMimeType: audioResult?.audioMimeType ?? null,
           });
           return;
         }
@@ -2993,11 +3107,21 @@ app.post('/api/chat', chatLimiter, async (req: Request, res: Response) => {
   }
 
   // Always return a real, catalog-backed answer even when Gemini API key is missing, rate-limited, or billing is unavailable
-  const fallback = buildSmartCatalogReply(message, matchingProducts, publishedResell.length);
+  const fallback = isGreeting
+    ? {
+        reply: 'Namaste! Welcome to Kartx AI Helpline Support. Please tell me how I can help with your order, refund, payment, or delivery.',
+        link: undefined,
+      }
+    : buildSmartCatalogReply(message, matchingProducts, publishedResell.length);
+  const topic = detectSupportTopic(message, fallback.reply);
   res.json({
     reply: fallback.reply,
     link: fallback.link ?? detectChatLink(message, fallback.reply),
     source: 'smart-assistant',
+    issue: topic.issue,
+    keyword: topic.keyword,
+    audioBase64: null,
+    audioMimeType: null,
   });
 });
 
