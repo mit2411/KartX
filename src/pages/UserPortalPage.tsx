@@ -112,6 +112,14 @@ interface PortalPayload {
   calls: CallRecording[];
   notifications: AppNotification[];
   resellListings: PortalResellItem[];
+  resellShop?: {
+    handle: string;
+    shopName: string;
+    tagline: string;
+    city: string;
+    whatsapp: string;
+    bannerColor: string;
+  } | null;
 }
 
 export function UserPortalPage() {
@@ -939,6 +947,26 @@ export function UserPortalPage() {
 
           {activeTab === 'resell' && (
             <div className="space-y-4">
+              {portal.resellShop && (
+                <div className="p-4 rounded-xl bg-gradient-to-r from-[#1E3A8A] to-[#0EA5E9] text-white flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-white/80">My Seller Shop Account</p>
+                    <p className="font-display text-lg font-extrabold">{portal.resellShop.shopName}</p>
+                    <p className="text-xs font-mono text-white/85">
+                      @{portal.resellShop.handle}
+                      {portal.resellShop.city ? ` · ${portal.resellShop.city}` : ''}
+                      {portal.resellShop.whatsapp ? ` · ${portal.resellShop.whatsapp}` : ''}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/resell?shop=${encodeURIComponent(portal.resellShop!.handle)}`)}
+                    className="px-4 py-2 rounded-lg bg-white text-[#1E3A8A] text-xs font-bold cursor-pointer hover:bg-slate-100"
+                  >
+                    Open My Storefront →
+                  </button>
+                </div>
+              )}
               <div className="flex items-center justify-between">
                 <h2 className="font-display text-lg font-bold">My Reseller Listings ({portal.resellListings.length})</h2>
                 <button

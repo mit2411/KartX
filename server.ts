@@ -1001,6 +1001,7 @@ app.get('/api/account/portal', requireAuth, async (req: AuthRequest, res: Respon
       callsList,
       notificationsList,
       resellList,
+      resellShopRow,
     ] = await Promise.all([
       listOrdersForUser(decoded.uid),
       getCartForUser(decoded.uid),
@@ -1011,6 +1012,7 @@ app.get('/api/account/portal', requireAuth, async (req: AuthRequest, res: Respon
       listCallRecordingsForUser(decoded.uid),
       listNotificationsForUser(decoded.uid),
       listResellListings(decoded.uid),
+      getResellShopByUid(decoded.uid),
     ]);
 
     const totalSpent = ordersList
@@ -1023,6 +1025,16 @@ app.get('/api/account/portal', requireAuth, async (req: AuthRequest, res: Respon
 
     res.json({
       user,
+      resellShop: resellShopRow
+        ? {
+            handle: resellShopRow.handle,
+            shopName: resellShopRow.shopName,
+            tagline: resellShopRow.tagline,
+            city: resellShopRow.city,
+            whatsapp: resellShopRow.whatsapp,
+            bannerColor: resellShopRow.bannerColor,
+          }
+        : null,
       firebaseMeta: {
         uid: decoded.uid,
         email: decoded.email ?? user?.email ?? '',

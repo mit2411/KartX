@@ -27,6 +27,14 @@
       "destination": "/api/portal"
     },
     {
+      "source": "/api/(auth|cart|wishlist|notifications|addresses|orders|help|reviews|coupons|contact|site-pages)",
+      "destination": "/api/app?__route=$1"
+    },
+    {
+      "source": "/api/(auth|cart|wishlist|notifications|addresses|orders|help|reviews|coupons|contact|site-pages)/:path*",
+      "destination": "/api/app?__route=$1/:path*"
+    },
+    {
       "source": "/((?!api/).*)",
       "destination": "/index.html"
     }

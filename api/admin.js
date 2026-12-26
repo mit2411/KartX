@@ -350,6 +350,7 @@ async function handleAnalytics(req, res) {
     resAlerts,
     resQuestions,
     resResell,
+    resResellShops,
     resBranches,
   ] = await Promise.all([
     fetchSupabaseTable('users', 'select=*&order=created_at.desc&limit=500', req),
@@ -370,6 +371,7 @@ async function handleAnalytics(req, res) {
     fetchSupabaseTable('admin_alerts', 'select=*&order=created_at.desc&limit=200', req),
     fetchSupabaseTable('product_questions', 'select=*&order=created_at.desc&limit=200', req),
     fetchSupabaseTable('resell_listings', 'select=*&order=created_at.desc&limit=300', req),
+    fetchSupabaseTable('resell_shops', 'select=*&order=updated_at.desc&limit=300', req),
     fetchSupabaseTable('store_branches', 'select=*&order=code.asc&limit=100', req),
   ]);
 
@@ -391,6 +393,7 @@ async function handleAnalytics(req, res) {
   const rawAlerts = resAlerts.rows;
   const rawQuestions = resQuestions.rows;
   const rawResell = resResell.rows;
+  const rawResellShops = resResellShops.rows;
   const rawBranches = resBranches.rows;
 
   const tableStats = [
@@ -405,6 +408,7 @@ async function handleAnalytics(req, res) {
     { name: 'addresses', label: 'Addresses', tab: 'addresses', count: rawAddresses.length, ok: resAddresses.ok, error: resAddresses.error },
     { name: 'coupons', label: 'Coupons', tab: 'coupons', count: rawCoupons.length, ok: resCoupons.ok, error: resCoupons.error },
     { name: 'notifications', label: 'Notifications', tab: 'notifications', count: rawNotifications.length, ok: resNotifications.ok, error: resNotifications.error },
+    { name: 'resell_shops', label: 'Seller Shops', tab: 'resell_listings', count: rawResellShops.length, ok: resResellShops.ok, error: resResellShops.error },
     { name: 'resell_listings', label: 'Resell Listings', tab: 'resell_listings', count: rawResell.length, ok: resResell.ok, error: resResell.error },
     { name: 'store_branches', label: 'Store Branches', tab: 'store_branches', count: rawBranches.length, ok: resBranches.ok, error: resBranches.error },
     { name: 'help_tickets', label: 'Help Tickets', tab: 'help_tickets', count: rawTickets.length, ok: resTickets.ok, error: resTickets.error },
@@ -673,6 +677,16 @@ async function handleAnalytics(req, res) {
       createdAt: q.created_at ?? new Date().toISOString(),
     })),
     resellListings,
+    resellShops: rawResellShops.map((s) => ({
+      userUid: s.user_uid || '',
+      handle: s.handle || '',
+      shopName: s.shop_name || 'Seller Shop',
+      tagline: s.tagline || '',
+      city: s.city || '',
+      whatsapp: s.whatsapp || '',
+      bannerColor: s.banner_color || 'navy',
+      updatedAt: s.updated_at || s.created_at || new Date().toISOString(),
+    })),
     storeBranches,
   });
 }

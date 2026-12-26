@@ -326,6 +326,30 @@ create policy "Users view own tracking sessions" on public.tracking_sessions
   );
 
 -- ============================================================================
+-- 3B. Explicit Privileges (fixes PostgreSQL 42501 "permission denied" errors)
+-- ============================================================================
+grant usage on schema public to service_role, anon, authenticated;
+
+-- Backend server role (service_role) gets full CRUD access to all app tables & sequences
+grant all privileges on all tables in schema public to service_role;
+grant all privileges on all sequences in schema public to service_role;
+grant execute on all functions in schema public to service_role;
+
+-- Future tables created by postgres in public schema also grant to service_role automatically
+alter default privileges in schema public grant all privileges on tables to service_role;
+alter default privileges in schema public grant all privileges on sequences to service_role;
+
+-- Public read-only access for storefront catalog & published reseller pages (RLS still applies)
+grant select on table public.resell_shops to anon, authenticated;
+grant select on table public.resell_listings to anon, authenticated;
+grant select on table public.store_branches to anon, authenticated;
+grant select on table public.site_pages to anon, authenticated;
+grant select on table public.product_questions to anon, authenticated;
+
+-- Refresh PostgREST API schema cache immediately
+notify pgrst, 'reload schema';
+
+-- ============================================================================
 -- 4. Seed Coupons (existing coupons stay untouched)
 -- ============================================================================
 insert into public.coupons (code, discount_percent, max_discount, min_order, description, active)

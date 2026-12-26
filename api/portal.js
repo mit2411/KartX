@@ -48,6 +48,7 @@ export default async function handler(req, res) {
     callRows,
     notificationRows,
     resellRows,
+    resellShopRows,
     supaProducts,
   ] = await Promise.all([
     fetchUserRows(sb, 'users', `uid=eq.${encUid}&limit=1`),
@@ -60,6 +61,7 @@ export default async function handler(req, res) {
     fetchUserRows(sb, 'call_recordings', `user_uid=eq.${encUid}&order=created_at.desc&limit=100`),
     fetchUserRows(sb, 'notifications', `user_uid=eq.${encUid}&order=created_at.desc&limit=100`),
     fetchUserRows(sb, 'resell_listings', `user_uid=eq.${encUid}&order=created_at.desc&limit=100`),
+    fetchUserRows(sb, 'resell_shops', `user_uid=eq.${encUid}&limit=1`),
     fetchUserRows(sb, 'products', 'select=*&limit=500'),
   ]);
 
@@ -281,5 +283,15 @@ export default async function handler(req, res) {
     calls,
     notifications,
     resellListings,
+    resellShop: resellShopRows[0]
+      ? {
+          handle: resellShopRows[0].handle || '',
+          shopName: resellShopRows[0].shop_name || 'Seller Shop',
+          tagline: resellShopRows[0].tagline || '',
+          city: resellShopRows[0].city || '',
+          whatsapp: resellShopRows[0].whatsapp || '',
+          bannerColor: resellShopRows[0].banner_color || 'navy',
+        }
+      : null,
   });
 }

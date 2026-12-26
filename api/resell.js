@@ -342,7 +342,10 @@ export default async function handler(req, res) {
       if (!checkRes.ok) {
         const text = await checkRes.text().catch(() => '');
         sendJson(res, 502, {
-          error: `Run updated /supabase/kartx-complete-upgrade.sql in Supabase SQL Editor first. (${text.slice(0, 120)})`,
+          error:
+            text.includes('42501') || checkRes.status === 401 || checkRes.status === 403
+              ? 'Supabase permission denied (42501). Run the GRANT statements in /supabase/kartx-complete-upgrade.sql and verify SUPABASE_SERVICE_ROLE_KEY in Vercel is your service_role / secret key.'
+              : `Run updated /supabase/kartx-complete-upgrade.sql in Supabase SQL Editor first. (${text.slice(0, 140)})`,
         });
         return;
       }
@@ -374,7 +377,10 @@ export default async function handler(req, res) {
       if (!saveRes.ok) {
         const text = await saveRes.text().catch(() => '');
         sendJson(res, 502, {
-          error: `Could not save shop profile. Run updated /supabase/kartx-complete-upgrade.sql first. (${text.slice(0, 120)})`,
+          error:
+            text.includes('42501') || saveRes.status === 401 || saveRes.status === 403
+              ? 'Supabase permission denied (42501). Run the GRANT statements in /supabase/kartx-complete-upgrade.sql and verify SUPABASE_SERVICE_ROLE_KEY in Vercel is your service_role / secret key.'
+              : `Could not save shop profile. Run updated /supabase/kartx-complete-upgrade.sql first. (${text.slice(0, 140)})`,
         });
         return;
       }
@@ -485,18 +491,31 @@ export default async function handler(req, res) {
         headers: { ...sb.headers, Prefer: 'return=representation' },
         body: JSON.stringify(extendedPayload),
       });
-      // Fallback to base columns if the user hasn't re-run the latest SQL upgrade yet
-      if (!r.ok && r.status === 400) {
+      let text = '';
+      if (!r.ok) {
+        text = await r.text().catch(() => '');
+      }
+      // Fallback to base columns only when newer columns aren't migrated yet
+      if (!r.ok && r.status === 400 && (text.includes('PGRST204') || text.includes('42703'))) {
         r = await fetch(`${sb.url}/rest/v1/resell_listings`, {
           method: 'POST',
           headers: { ...sb.headers, Prefer: 'return=representation' },
           body: JSON.stringify(basePayload),
         });
+        if (!r.ok) {
+          text = await r.text().catch(() => '');
+        }
       }
       if (!r.ok) {
-        const text = await r.text().catch(() => '');
+        if (text.includes('42501') || r.status === 401 || r.status === 403) {
+          sendJson(res, 502, {
+            error:
+              'Supabase permission denied (42501). Run the GRANT statements in /supabase/kartx-complete-upgrade.sql and verify Vercel SUPABASE_SERVICE_ROLE_KEY uses your service_role / secret key (not anon key).',
+          });
+          return;
+        }
         sendJson(res, 502, {
-          error: `Run /supabase/kartx-complete-upgrade.sql in Supabase SQL Editor first. (${text.slice(0, 120)})`,
+          error: `Run /supabase/kartx-complete-upgrade.sql in Supabase SQL Editor first. (${text.slice(0, 140)})`,
         });
         return;
       }
