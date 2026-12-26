@@ -1,5 +1,53 @@
 import { getFullCatalogProducts } from './_catalog.js';
+import { AUTO_VALID_COUPONS, getActiveFestivalSale, getUpcomingFestivals } from './_festivals.js';
 import { getSupabaseConfig, parseBody, sendJson, setCors, verifyFirebaseUser } from './_shared.js';
+
+const eventRateBuckets = new Map();
+
+function checkEventRateLimit(req) {
+  const ip = String(req?.headers?.['x-forwarded-for'] || req?.socket?.remoteAddress || 'anon')
+    .split(',')[0]
+    .trim();
+  const now = Date.now();
+  const windowMs = 60 * 1000;
+  const maxEvents = 40;
+  const cur = eventRateBuckets.get(ip);
+  if (!cur || now > cur.resetAt) {
+    eventRateBuckets.set(ip, { count: 1, resetAt: now + windowMs });
+    return true;
+  }
+  if (cur.count >= maxEvents) return false;
+  cur.count += 1;
+  return true;
+}
+
+function stripUnsafeText(raw, maxLen = 220) {
+  return String(raw || '')
+    .replace(/<[^>]*>/g, '')
+    .replace(/[\u0000-\u001F\u007F]/g, ' ')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function logActivity(sb, type, message, referenceId = '') {
+  if (!sb) return;
+  const cleanType = String(type || 'user_activity')
+    .toLowerCase()
+    .replace(/[^a-z0-9_:-]/g, '_')
+    .slice(0, 48);
+  const cleanMessage = stripUnsafeText(message, 260);
+  if (!cleanMessage) return;
+  fetch(`${sb.url}/rest/v1/admin_alerts`, {
+    method: 'POST',
+    headers: sb.headers,
+    body: JSON.stringify({
+      type: cleanType || 'user_activity',
+      reference_id: stripUnsafeText(referenceId, 64),
+      message: cleanMessage,
+      read: false,
+    }),
+  }).catch(() => {});
+}
 
 function getSubRoute(req) {
   const fromQuery = String(req.query?.__route || '').trim();
@@ -196,27 +244,76 @@ export default async function handler(req, res) {
 
   // ---------------- PUBLIC ROUTES ----------------
 
-  // GET /api/coupons
-  if (route === 'coupons' && method === 'GET') {
-    if (!sb) {
-      sendJson(res, 200, { coupons: DEFAULT_COUPONS });
+  // GET /api/festivals (auto-detected live Indian festival sale + upcoming calendar)
+  if (route === 'festivals' && method === 'GET') {
+    const now = new Date();
+    sendJson(res, 200, {
+      activeSale: getActiveFestivalSale(now),
+      upcomingFestivals: getUpcomingFestivals(now, 5),
+      serverTime: now.toISOString(),
+    });
+    return;
+  }
+
+  // POST /api/events (lightweight real-time store activity logger -> admin_alerts)
+  if (route === 'events' && method === 'POST') {
+    if (!checkEventRateLimit(req)) {
+      sendJson(res, 429, { error: 'Too many events, slow down.' });
       return;
     }
-    const r = await sbFetch(sb, 'coupons?active=eq.true&select=*&limit=50');
-    const rows = r.ok && Array.isArray(r.data) && r.data.length > 0 ? r.data : null;
-    sendJson(res, 200, {
-      coupons: rows
-        ? rows.map((c) => ({
-            id: c.id,
-            code: String(c.code || '').toUpperCase(),
-            discountPercent: Number(c.discount_percent ?? 10),
-            maxDiscount: Number(c.max_discount ?? 500),
-            minOrder: Number(c.min_order ?? 0),
-            description: c.description || '',
-            active: c.active !== false,
-          }))
-        : DEFAULT_COUPONS,
-    });
+    const body = await parseBody(req);
+    const eventType = stripUnsafeText(body?.eventType || 'store_activity', 40)
+      .toLowerCase()
+      .replace(/[^a-z0-9_:-]/g, '_');
+    const summary = stripUnsafeText(body?.summary || '', 220);
+    const referenceId = stripUnsafeText(body?.referenceId || '', 60);
+    if (!summary) {
+      sendJson(res, 400, { error: 'Event summary required.' });
+      return;
+    }
+    const maybeUser = await verifyFirebaseUser(req).catch(() => null);
+    const actor =
+      maybeUser && !maybeUser.error
+        ? maybeUser.displayName || maybeUser.email || maybeUser.uid.slice(0, 8)
+        : 'Visitor';
+    logActivity(sb, eventType || 'store_activity', `[${actor}] ${summary}`, referenceId);
+    sendJson(res, 201, { ok: true });
+    return;
+  }
+
+  // GET /api/coupons (merges Supabase coupons + automatic festival & spin coupons)
+  if (route === 'coupons' && method === 'GET') {
+    const activeSale = getActiveFestivalSale(new Date());
+    let dbCoupons = [];
+    if (sb) {
+      const r = await sbFetch(sb, 'coupons?active=eq.true&select=*&limit=50');
+      const rows = r.ok && Array.isArray(r.data) ? r.data : [];
+      dbCoupons = rows.map((c) => ({
+        id: c.id,
+        code: String(c.code || '').toUpperCase(),
+        discountPercent: Number(c.discount_percent ?? 10),
+        maxDiscount: Number(c.max_discount ?? 500),
+        minOrder: Number(c.min_order ?? 0),
+        description: c.description || '',
+        active: c.active !== false,
+      }));
+    }
+    const mergedMap = new Map();
+    if (activeSale) {
+      mergedMap.set(activeSale.code, {
+        code: activeSale.code,
+        discountPercent: activeSale.discountPercent,
+        maxDiscount: activeSale.maxDiscount,
+        minOrder: activeSale.minOrder,
+        description: `${activeSale.name} (LIVE NOW) · ${activeSale.discountPercent}% off above ₹${activeSale.minOrder}`,
+        active: true,
+      });
+    }
+    for (const c of [...dbCoupons, ...DEFAULT_COUPONS, ...AUTO_VALID_COUPONS]) {
+      const code = String(c.code || '').toUpperCase();
+      if (code && !mergedMap.has(code)) mergedMap.set(code, { ...c, code });
+    }
+    sendJson(res, 200, { coupons: Array.from(mergedMap.values()) });
     return;
   }
 
@@ -243,7 +340,12 @@ export default async function handler(req, res) {
         };
       }
     }
-    if (!coupon) coupon = DEFAULT_COUPONS.find((c) => c.code === code) || null;
+    if (!coupon) {
+      coupon =
+        DEFAULT_COUPONS.find((c) => c.code === code) ||
+        AUTO_VALID_COUPONS.find((c) => c.code === code) ||
+        null;
+    }
     if (!coupon) {
       sendJson(res, 404, { error: `Coupon "${code}" not found or expired.` });
       return;
@@ -256,6 +358,7 @@ export default async function handler(req, res) {
       coupon.maxDiscount,
       Math.round((subtotal * coupon.discountPercent) / 100),
     );
+    logActivity(sb, 'coupon_applied', `Coupon ${coupon.code} applied on ₹${subtotal} cart (save ₹${discountAmount})`, coupon.code);
     sendJson(res, 200, { coupon, discountAmount });
     return;
   }
@@ -299,6 +402,7 @@ export default async function handler(req, res) {
         method: 'POST',
         body: JSON.stringify({ name, email, subject, message }),
       });
+      logActivity(sb, 'contact_submitted', `Contact message from ${name || email}: ${subject}`, email);
     }
     sendJson(res, 201, { ok: true, message: 'Message received! Our team will respond shortly.' });
     return;
@@ -378,6 +482,12 @@ export default async function handler(req, res) {
       headers: { Prefer: 'resolution=merge-duplicates,return=representation' },
       body: JSON.stringify(payload),
     });
+    logActivity(
+      sb,
+      'user_login',
+      `New customer signed in: ${payload.display_name} (${email || user.uid.slice(0, 8)})`,
+      user.uid,
+    );
     sendJson(res, 200, {
       user: mapUserRow(created.ok && created.data?.[0] ? created.data[0] : payload, user),
     });
@@ -456,6 +566,12 @@ export default async function handler(req, res) {
           }),
         });
       }
+      logActivity(
+        sb,
+        'cart_add',
+        `${user.displayName || user.email || 'Customer'} updated cart: Product #${productId} (qty ${qty})`,
+        productId,
+      );
     }
     sendJson(res, 200, await getCartResponse(sb, user.uid));
     return;
@@ -491,6 +607,12 @@ export default async function handler(req, res) {
           product_id: Number(productId) || productId,
         }),
       });
+      logActivity(
+        sb,
+        'wishlist_toggle',
+        `${user.displayName || user.email || 'Customer'} saved Product #${productId} to wishlist`,
+        String(productId),
+      );
     }
     sendJson(res, 200, await getWishlistResponse(sb, user.uid));
     return;
@@ -605,6 +727,12 @@ export default async function handler(req, res) {
       return;
     }
     const a = created.data?.[0] || payload;
+    logActivity(
+      sb,
+      'address_saved',
+      `${user.displayName || user.email || 'Customer'} saved delivery address in ${payload.city}`,
+      String(a.id ?? ''),
+    );
     sendJson(res, 201, {
       address: {
         id: a.id,

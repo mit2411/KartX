@@ -27,16 +27,22 @@
       "destination": "/api/portal"
     },
     {
-      "source": "/api/(auth|cart|wishlist|notifications|addresses|orders|help|reviews|coupons|contact|site-pages)",
+      "source": "/api/(auth|cart|wishlist|notifications|addresses|orders|help|reviews|coupons|contact|site-pages|events|festivals)",
       "destination": "/api/app?__route=$1"
     },
     {
-      "source": "/api/(auth|cart|wishlist|notifications|addresses|orders|help|reviews|coupons|contact|site-pages)/:path*",
+      "source": "/api/(auth|cart|wishlist|notifications|addresses|orders|help|reviews|coupons|contact|site-pages|events|festivals)/:path*",
       "destination": "/api/app?__route=$1/:path*"
     },
     {
       "source": "/((?!api/).*)",
       "destination": "/index.html"
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/cron-daily",
+      "schedule": "0 3 * * *"
     }
   ]
 }

@@ -11,6 +11,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
 import { auth, authFetch } from './firebase.ts';
+import { trackStoreEvent } from './activity.ts';
 import { supabase } from './supabase.ts';
 import {
   TARGET_CATALOG_SIZE,
@@ -713,6 +714,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const reqVersion = ++cartVersionRef.current;
       applyCartState(nextItems);
       showToast(`Added ${product.name} to bag`, 'success');
+      trackStoreEvent('cart_add', `Added "${product.name}" (qty ${nextQty}) to bag`, product.id);
 
       // Idempotent background sync when signed in (never blocks UI or overwrites newer clicks)
       if (auth.currentUser) {
@@ -835,6 +837,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setWishlist(next);
         writeLocalWishlist(next);
         showToast('Saved to wishlist', 'success');
+        trackStoreEvent('wishlist_toggle', `Saved "${prod?.name ?? `Product #${productId}`}" to wishlist`, productId);
       }
 
       if (auth.currentUser) {

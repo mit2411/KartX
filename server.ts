@@ -20,7 +20,9 @@ import {
   cleanupOldNotifications,
   completeSupportCall,
   createAddress,
+  createAdminAlert,
   createHelpTicket,
+  createNotification,
   createPendingOrder,
   deleteAddress,
   deleteReview,
@@ -86,6 +88,7 @@ import {
 } from './src/db/repository.ts';
 import { DELIVERY_STEPS } from './src/db/seed-data.ts';
 import { STORE_BRANCHES, findNearestBranch } from './src/lib/branches.ts';
+import { getActiveFestivalSale, getUpcomingFestivals } from './src/lib/festivals.ts';
 import {
   DEFAULT_GIFT_WRAP_FEE,
   DELIVERY_FEE_UNDER_THRESHOLD,
@@ -877,11 +880,77 @@ app.post('/api/products/:id/stock-alert', requireAuth, async (req: AuthRequest, 
   }
 });
 
-// Coupons
+// Auto-active Indian festival calendar & store events
+const AUTO_DEV_COUPONS = [
+  { code: 'NEWYEAR25', discountPercent: 25, maxDiscount: 1500, minOrder: 799, description: 'New Year & Year-End Sale · 25% off above ₹799', active: true },
+  { code: 'UTTARAYAN15', discountPercent: 15, maxDiscount: 900, minOrder: 499, description: 'Uttarayan Sale · 15% off above ₹499', active: true },
+  { code: 'REPUBLIC20', discountPercent: 20, maxDiscount: 1200, minOrder: 799, description: 'Republic Day Sale · 20% off above ₹799', active: true },
+  { code: 'HOLI20', discountPercent: 20, maxDiscount: 1200, minOrder: 699, description: 'Holi Color Fest Sale · 20% off above ₹699', active: true },
+  { code: 'SUMMER15', discountPercent: 15, maxDiscount: 1000, minOrder: 599, description: 'Summer Cool Deals · 15% off above ₹599', active: true },
+  { code: 'INDEPENDENCE20', discountPercent: 20, maxDiscount: 1500, minOrder: 799, description: 'Independence Day Sale · 20% off above ₹799', active: true },
+  { code: 'RAKHI15', discountPercent: 15, maxDiscount: 900, minOrder: 499, description: 'Raksha Bandhan Sale · 15% off above ₹499', active: true },
+  { code: 'NAVRATRI20', discountPercent: 20, maxDiscount: 1400, minOrder: 699, description: 'Navratri Grand Sale · 20% off above ₹699', active: true },
+  { code: 'DIWALI25', discountPercent: 25, maxDiscount: 2000, minOrder: 799, description: 'Diwali Dhamaka Sale · 25% off above ₹799', active: true },
+  { code: 'XMAS25', discountPercent: 25, maxDiscount: 1500, minOrder: 799, description: 'Christmas Joy Sale · 25% off above ₹799', active: true },
+  { code: 'WEEKEND10', discountPercent: 10, maxDiscount: 600, minOrder: 399, description: 'Weekend Flash Sale · 10% off above ₹399', active: true },
+  { code: 'SPIN5', discountPercent: 5, maxDiscount: 400, minOrder: 199, description: 'Lucky Spin Reward · 5% off above ₹199', active: true },
+  { code: 'SPIN15', discountPercent: 15, maxDiscount: 750, minOrder: 499, description: 'Lucky Spin Jackpot · 15% off above ₹499', active: true },
+];
+
+app.get('/api/festivals', (_req: Request, res: Response) => {
+  const now = new Date();
+  res.json({
+    activeSale: getActiveFestivalSale(now),
+    upcomingFestivals: getUpcomingFestivals(now, 5),
+    serverTime: now.toISOString(),
+  });
+});
+
+app.post('/api/events', async (req: Request, res: Response) => {
+  const schema = z.object({
+    eventType: z.string().trim().min(1).max(40).optional(),
+    summary: z.string().trim().min(1).max(220),
+    referenceId: z.string().trim().max(60).optional(),
+  });
+  const parsed = schema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid event payload.' });
+    return;
+  }
+  const cleanType = (parsed.data.eventType || 'activity').replace(/[^a-z0-9_:-]/gi, '_').slice(0, 32);
+  const cleanSummary = parsed.data.summary.replace(/<[^>]*>/g, '').slice(0, 220);
+  const refNum = Number(parsed.data.referenceId);
+  await createAdminAlert({
+    type: 'order',
+    referenceId: Number.isFinite(refNum) && refNum > 0 ? Math.floor(refNum) : 0,
+    message: `[${cleanType}] ${cleanSummary}`,
+  }).catch(() => null);
+  res.status(201).json({ ok: true });
+});
+
+// Coupons (merges DB coupons + active festival & spin codes)
 app.get('/api/coupons', async (_req: Request, res: Response) => {
   try {
-    const rows = await listActiveCoupons();
-    res.json({ coupons: rows });
+    const activeSale = getActiveFestivalSale(new Date());
+    const dbRows = await listActiveCoupons();
+    const map = new Map<string, Record<string, unknown>>();
+    if (activeSale) {
+      map.set(activeSale.code, {
+        code: activeSale.code,
+        discountPercent: activeSale.discountPercent,
+        maxDiscount: activeSale.maxDiscount,
+        minOrder: activeSale.minOrder,
+        description: `${activeSale.name} (LIVE NOW) · ${activeSale.discountPercent}% off above ₹${activeSale.minOrder}`,
+        active: true,
+      });
+    }
+    for (const row of dbRows) {
+      map.set(String(row.code).toUpperCase(), row as unknown as Record<string, unknown>);
+    }
+    for (const row of AUTO_DEV_COUPONS) {
+      if (!map.has(row.code)) map.set(row.code, row);
+    }
+    res.json({ coupons: Array.from(map.values()) });
   } catch (error) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to load coupons.' });
   }
@@ -898,11 +967,27 @@ app.post('/api/coupons/validate', async (req: Request, res: Response) => {
     return;
   }
   const result = await validateCouponCode(parsed.data.code, parsed.data.subtotal);
-  if (!result.valid) {
+  if (result.valid) {
+    res.json(result);
+    return;
+  }
+  const autoMatch = AUTO_DEV_COUPONS.find((c) => c.code === parsed.data.code.trim().toUpperCase());
+  if (!autoMatch) {
     res.status(400).json(result);
     return;
   }
-  res.json(result);
+  if (parsed.data.subtotal < autoMatch.minOrder) {
+    res.status(400).json({
+      valid: false,
+      error: `Minimum order value of ₹${autoMatch.minOrder.toLocaleString('en-IN')} required for ${autoMatch.code}.`,
+    });
+    return;
+  }
+  const discountAmount = Math.min(
+    autoMatch.maxDiscount,
+    Math.round((parsed.data.subtotal * autoMatch.discountPercent) / 100),
+  );
+  res.json({ valid: true, coupon: autoMatch, discountAmount });
 });
 
 // Contact form
@@ -2563,6 +2648,55 @@ app.post('/api/admin/alerts/read-all', requireAdminAccess, async (_req: AuthRequ
   } catch (error) {
     res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to mark alerts read.' });
   }
+});
+
+app.post('/api/cron-daily', async (req: AuthRequest, res: Response) => {
+  const cronSecret = String(process.env['CRON_SECRET'] || '').trim();
+  const authHeader = String(req.headers.authorization || '').trim();
+  const hasCronBearer =
+    Boolean(cronSecret) &&
+    authHeader.startsWith('Bearer ') &&
+    authHeader.slice(7).trim() === cronSecret;
+
+  const proceed = async () => {
+    const now = new Date();
+    const activeSale = getActiveFestivalSale(now);
+    const analytics = await getAdminAnalytics().catch(() => null);
+    const users = analytics && Array.isArray(analytics.users) ? analytics.users : [];
+    const title = activeSale
+      ? `${activeSale.name} is LIVE — ${activeSale.discountPercent}% OFF`
+      : "Today's Flash Picks · Under ₹200";
+    const message = activeSale
+      ? `${activeSale.tagline} Apply code ${activeSale.code} at checkout (max ₹${activeSale.maxDiscount} off).`
+      : 'Spin your free Daily Lucky Wheel on Kartx & save with code KARTX10 today!';
+    let sentCount = 0;
+    for (const u of users) {
+      if (!u?.uid) continue;
+      await createNotification({ userUid: String(u.uid), title, message, type: 'promo' }).catch(() => null);
+      sentCount += 1;
+    }
+    await createAdminAlert({
+      type: 'order',
+      referenceId: 0,
+      message: `[daily_notifications] Sent daily offer notification to ${sentCount} user(s)${activeSale ? ` · ${activeSale.code}` : ''}`,
+    }).catch(() => null);
+    res.json({
+      ok: true,
+      activeSale,
+      sentCount,
+      skippedCount: 0,
+      totalUsers: users.length,
+      ranAt: now.toISOString(),
+    });
+  };
+
+  if (hasCronBearer) {
+    await proceed();
+    return;
+  }
+  await requireAdminAccess(req, res, () => {
+    void proceed();
+  });
 });
 
 app.patch('/api/admin/resell/:id/publish', requireAdminAccess, async (req: AuthRequest, res: Response) => {

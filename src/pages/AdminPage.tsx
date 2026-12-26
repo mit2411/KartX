@@ -61,6 +61,7 @@ import {
   ShieldCheck,
   ShoppingBag,
   ShoppingCart,
+  Sparkles,
   Star,
   Tag,
   Ticket,
@@ -71,6 +72,7 @@ import {
 } from 'lucide-react';
 import { AdminSitePagesEditor } from '../components/AdminSitePagesEditor.tsx';
 import { useApp } from '../lib/context.tsx';
+import { getActiveFestivalSale, getUpcomingFestivals } from '../lib/festivals.ts';
 import { formatDateTime, formatINR } from '../lib/format.ts';
 import { supabase } from '../lib/supabase.ts';
 import {
@@ -693,6 +695,10 @@ export function AdminPage() {
   const [showCreateProd, setShowCreateProd] = useState(false);
   const [confirmDeleteProd, setConfirmDeleteProd] = useState<EntityId | null>(null);
   const [busyAction, setBusyAction] = useState(false);
+  const [sendingDaily, setSendingDaily] = useState(false);
+  const [lastDailyResult, setLastDailyResult] = useState<string | null>(null);
+  const activeFestival = useMemo(() => getActiveFestivalSale(), []);
+  const nextUpcomingFestival = useMemo(() => getUpcomingFestivals(new Date(), 1)[0] ?? null, []);
 
   const [newProd, setNewProd] = useState({
     name: '',
@@ -1026,6 +1032,37 @@ export function AdminPage() {
     () => liveAlerts.filter((a) => !a.read).length,
     [liveAlerts],
   );
+
+  const handleSendDailyNotifications = useCallback(async () => {
+    setSendingDaily(true);
+    setLastDailyResult(null);
+    try {
+      const res = await adminFetch('/api/cron-daily', { method: 'POST' });
+      const payload = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        sentCount?: number;
+        skippedCount?: number;
+        totalUsers?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        const msg = payload.error || 'Failed to send daily notifications.';
+        showToast(msg, 'error');
+        setLastDailyResult(msg);
+        return;
+      }
+      const msg = `Sent to ${payload.sentCount ?? 0} user(s)${
+        (payload.skippedCount ?? 0) > 0 ? ` (${payload.skippedCount} already notified today)` : ''
+      }.`;
+      setLastDailyResult(msg);
+      showToast(`Daily notifications complete: ${msg}`, 'success');
+      void load({ silent: true });
+    } catch {
+      showToast('Unable to trigger daily notifications.', 'error');
+    } finally {
+      setSendingDaily(false);
+    }
+  }, [adminFetch, load, showToast]);
 
   // Declared BEFORE the early return so React hook order stays identical when unlocking (fixes Error #310)
   const resellRows = useMemo(
@@ -1878,6 +1915,107 @@ export function AdminPage() {
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
                         Low stock items / unread alerts
                       </p>
+                    </div>
+                  </div>
+
+                  {/* Store Automation & Live Customer Activity */}
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                    <div className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between gap-4">
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                            <Sparkles className="w-4 h-4 text-[#F97316]" />
+                            Auto Festival Sales &amp; Daily Push
+                          </h2>
+                          <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300">
+                            Auto Active
+                          </span>
+                        </div>
+                        {activeFestival ? (
+                          <div className="rounded-lg border border-orange-200/80 dark:border-orange-900/50 bg-orange-50/60 dark:bg-orange-950/20 p-3 space-y-1">
+                            <p className="text-xs font-bold text-slate-900 dark:text-white">
+                              LIVE: {activeFestival.name}
+                            </p>
+                            <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                              Code <span className="font-mono font-bold text-[#EA580C]">{activeFestival.code}</span> · {activeFestival.discountPercent}% off (max ₹{activeFestival.maxDiscount})
+                            </p>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Ends {formatDateTime(activeFestival.endsAt)}
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 p-3 space-y-1">
+                            <p className="text-xs font-bold text-slate-900 dark:text-white">
+                              Next Auto-Sale: {nextUpcomingFestival?.name ?? 'Weekend Flash Sale'}
+                            </p>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {nextUpcomingFestival
+                                ? `Starts automatically in ${nextUpcomingFestival.daysAway} day(s) with code ${nextUpcomingFestival.code}`
+                                : 'Automatically switches on every Sat–Sun & Indian festival.'}
+                            </p>
+                          </div>
+                        )}
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Vercel Cron sends automatic daily offer notifications to registered users every morning at 8:30 AM IST.
+                        </p>
+                      </div>
+
+                      <div className="space-y-2">
+                        <button
+                          type="button"
+                          onClick={handleSendDailyNotifications}
+                          disabled={sendingDaily}
+                          className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#1E3A8A] hover:bg-[#172D6B] text-white text-xs font-bold transition-colors disabled:opacity-60 cursor-pointer"
+                        >
+                          <Bell className="w-3.5 h-3.5" />
+                          {sendingDaily ? 'Sending notifications...' : 'Send Daily Offer Notifications Now'}
+                        </button>
+                        {lastDailyResult && (
+                          <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 text-center">
+                            {lastDailyResult}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col gap-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                          <Activity className="w-4 h-4 text-[#1E3A8A] dark:text-sky-400" />
+                          Live Customer Activity Feed
+                        </h2>
+                        <button
+                          type="button"
+                          onClick={() => void load({ silent: true })}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1E3A8A] dark:text-sky-400 hover:underline cursor-pointer"
+                        >
+                          <RefreshCw className={`w-3 h-3 ${refreshing ? 'animate-spin' : ''}`} />
+                          Refresh
+                        </button>
+                      </div>
+                      {liveAlerts.length === 0 ? (
+                        <p className="text-xs text-slate-400 py-8 text-center">
+                          Customer logins, cart adds, wishlists, spins, coupons, reseller shops &amp; orders will appear here live.
+                        </p>
+                      ) : (
+                        <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[210px] overflow-y-auto pr-1">
+                          {liveAlerts.slice(0, 8).map((alert) => (
+                            <div key={String(alert.id)} className="py-2.5 flex items-start justify-between gap-3">
+                              <div className="min-w-0">
+                                <p className="text-xs font-medium text-slate-800 dark:text-slate-100 break-words">
+                                  {alert.message}
+                                </p>
+                                <p className="text-[10px] text-slate-400 uppercase tracking-wider mt-0.5">
+                                  {alert.type} · {formatDateTime(alert.createdAt)}
+                                </p>
+                              </div>
+                              {!alert.read && (
+                                <span className="shrink-0 mt-1 w-2 h-2 rounded-full bg-[#F97316]" />
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
 

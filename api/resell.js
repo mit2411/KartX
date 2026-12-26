@@ -1,6 +1,20 @@
 import { getSupabaseConfig, parseBody, sendJson, setCors, verifyFirebaseUser } from './_shared.js';
 import { fetchExternalProductMeta, sanitizeExternalHttpUrl } from './_url-meta.js';
 
+function logResellAlert(sb, type, message, referenceId = '') {
+  if (!sb) return;
+  fetch(`${sb.url}/rest/v1/admin_alerts`, {
+    method: 'POST',
+    headers: sb.headers,
+    body: JSON.stringify({
+      type: String(type || 'resell_activity').slice(0, 48),
+      reference_id: String(referenceId || '').slice(0, 64),
+      message: String(message || '').slice(0, 260),
+      read: false,
+    }),
+  }).catch(() => {});
+}
+
 function getSubRoute(req) {
   const fromQuery = String(req.query?.__route || '').trim();
   if (fromQuery) return fromQuery.replace(/^\/+|\/+$/g, '');
@@ -391,6 +405,12 @@ export default async function handler(req, res) {
         headers: sb.headers,
         body: JSON.stringify({ seller_name: shopName, shop_name: shopName, seller_handle: handle }),
       }).catch(() => {});
+      logResellAlert(
+        sb,
+        'resell_shop_created',
+        `Seller shop saved: ${shopName} (@${handle}) by ${user.email || user.uid.slice(0, 8)}`,
+        handle,
+      );
       sendJson(res, 200, { shop: mapShop(savedRows[0] || payload) });
     } catch (err) {
       sendJson(res, 500, { error: err instanceof Error ? err.message : 'Unable to save shop account.' });
@@ -521,6 +541,12 @@ export default async function handler(req, res) {
       }
       const rows = await r.json().catch(() => []);
       const row = rows[0] || { ...extendedPayload, id: Date.now(), sold_count: 0, total_earned: 0 };
+      logResellAlert(
+        sb,
+        'resell_listing_published',
+        `New resell product published by ${sellerName}: ${productName} at ₹${finalSellPrice}`,
+        String(row.id ?? resellCode),
+      );
       sendJson(res, 201, { listing: mapRow(row, user.uid) });
     } catch (err) {
       sendJson(res, 500, { error: err instanceof Error ? err.message : 'Unable to save reseller listing.' });

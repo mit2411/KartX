@@ -27,7 +27,11 @@ import {
 } from 'lucide-react';
 import { ShimmerCardSkeleton, StaggerGrid, StaggerItem } from '../components/MotionPrimitives.tsx';
 import { ProductCard } from '../components/ProductCard.tsx';
+import { GroupBuyRooms } from '../components/GroupBuyRooms.tsx';
+import { NextGenShoppingLab } from '../components/NextGenShoppingLab.tsx';
 import { QuickViewModal } from '../components/QuickViewModal.tsx';
+import { SmartShoppingTools } from '../components/SmartShoppingTools.tsx';
+import { UniqueStoreFeatures } from '../components/UniqueStoreFeatures.tsx';
 import { useApp } from '../lib/context.tsx';
 import { formatMoney, resolveAssetUrl } from '../lib/format.ts';
 import type { Product } from '../types.ts';
@@ -455,6 +459,18 @@ export function HomePage() {
           </div>
         </div>
       </section>
+
+      {/* 1b. Auto Festival Sale, Daily Lucky Spin & Smart Budget Finder */}
+      <UniqueStoreFeatures />
+
+      {/* 1c. Interactive Smart Shopping Tools (Budget Basket, Bundle Builder, Compare, Price Watch, Voice Finder) */}
+      <SmartShoppingTools />
+
+      {/* 1d. Flagship Social Group-Buy Rooms & Live Split-Bill Checkout */}
+      <GroupBuyRooms />
+
+      {/* 1e. Shopping Utility Lab (EMI Planner, Reverse Bargain, Gift Matcher, Shared List, GST Tax Saver, Pincode Eco ETA) */}
+      <NextGenShoppingLab />
 
       {/* 2. Horizontal Category Strip */}
       <section className="max-w-[1280px] mx-auto px-4 sm:px-6">
