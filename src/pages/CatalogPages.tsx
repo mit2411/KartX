@@ -19,7 +19,7 @@ import { ProductMedia } from '../components/ProductMedia.tsx';
 import { QuickViewModal } from '../components/QuickViewModal.tsx';
 import { VoiceSearchButton } from '../components/VoiceSearchButton.tsx';
 import { useApp } from '../lib/context.tsx';
-import { formatMoney } from '../lib/format.ts';
+import { formatMoney, resolveAssetUrl } from '../lib/format.ts';
 import { getProductGstInfo, type GstRateSlab } from '../lib/pricing.ts';
 import type { Product } from '../types.ts';
 
@@ -683,7 +683,7 @@ export function CatalogPage({ mode, categorySlug }: CatalogPageProps) {
       {mode === 'category' && bannerImage && (
         <section className="relative h-44 sm:h-56 w-full overflow-hidden bg-[#0F172A]">
           <img
-            src={bannerImage}
+            src={resolveAssetUrl(bannerImage)}
             alt={title}
             referrerPolicy="no-referrer"
             className="w-full h-full object-cover"

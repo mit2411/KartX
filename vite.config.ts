@@ -6,8 +6,15 @@ import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const rawBase =
+    process.env.VITE_BASE_PATH ||
+    (process.env.GITHUB_PAGES === 'true' ? './' : '/');
+  const base =
+    rawBase === './' ? './' : rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+  const manifestPrefix = base === './' ? './' : base;
+
   return {
-    base: process.env.GITHUB_PAGES === 'true' ? './' : '/',
+    base,
     plugins: [
       react(),
       tailwindcss(),
@@ -15,7 +22,7 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         includeAssets: ['icon.svg', 'apple-touch-icon.png'],
         manifest: {
-          id: '/',
+          id: manifestPrefix,
           name: 'Kartx — Shop Smart. Live Better.',
           short_name: 'Kartx',
           description:
@@ -23,23 +30,23 @@ export default defineConfig(() => {
           theme_color: '#1E3A8A',
           background_color: '#F9FAFB',
           display: 'standalone',
-          start_url: '/',
-          scope: '/',
+          start_url: manifestPrefix,
+          scope: manifestPrefix,
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: `${manifestPrefix}pwa-192x192.png`,
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: `${manifestPrefix}pwa-512x512.png`,
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-512x512.png',
+              src: `${manifestPrefix}pwa-maskable-512x512.png`,
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',

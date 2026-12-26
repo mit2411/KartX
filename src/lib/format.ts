@@ -81,3 +81,11 @@ export function formatAuthError(error: unknown, provider?: 'apple' | 'google' | 
       return error instanceof Error ? error.message : 'Authentication failed. Please try again.';
   }
 }
+
+export function resolveAssetUrl(url: string): string {
+  if (!url || !url.startsWith('/') || url.startsWith('//')) return url;
+  const base = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '');
+  if (!base || base === '.') return url;
+  return url.startsWith(`${base}/`) ? url : `${base}${url}`;
+}
+

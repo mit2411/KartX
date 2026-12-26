@@ -242,9 +242,25 @@ function mergeCatalogProducts(liveRows: Product[]): Product[] {
   return [...extraLive, ...Array.from(byId.values())];
 }
 
+const RAW_APP_BASE = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '');
+const APP_BASE = RAW_APP_BASE === '.' ? '' : RAW_APP_BASE;
+
+function stripAppBase(pathname: string): string {
+  if (!APP_BASE) return pathname || '/';
+  if (pathname === APP_BASE || pathname === `${APP_BASE}/`) return '/';
+  if (pathname.startsWith(`${APP_BASE}/`)) return pathname.slice(APP_BASE.length) || '/';
+  return pathname || '/';
+}
+
+function withAppBase(target: string): string {
+  if (!APP_BASE) return target;
+  if (target.startsWith(`${APP_BASE}/`) || target === APP_BASE) return target;
+  return `${APP_BASE}${target.startsWith('/') ? target : `/${target}`}`;
+}
+
 export function AppProvider({ children }: { children: ReactNode }) {
   const [locationStr, setLocationStr] = useState(
-    () => window.location.pathname + window.location.search,
+    () => stripAppBase(window.location.pathname) + window.location.search,
   );
   const url = new URL(locationStr, window.location.origin);
   const path = url.pathname;
@@ -296,8 +312,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const continueAsGuest = useCallback(() => {
     setGuestMode(true);
     safeSetStorage('kartx-guest', 'true');
-    if (window.location.pathname === '/login') {
-      window.history.pushState({}, '', '/about');
+    if (stripAppBase(window.location.pathname) === '/login') {
+      window.history.pushState({}, '', withAppBase('/about'));
       setLocationStr('/about');
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -320,15 +336,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const navigate = useCallback((to: string) => {
-    if (window.location.pathname + window.location.search !== to) {
-      window.history.pushState({}, '', to);
+    const cleanTarget = stripAppBase(to.split('?')[0]) + (to.includes('?') ? `?${to.split('?').slice(1).join('?')}` : '');
+    const browserTarget = withAppBase(cleanTarget);
+    if (window.location.pathname + window.location.search !== browserTarget) {
+      window.history.pushState({}, '', browserTarget);
     }
-    setLocationStr(to);
+    setLocationStr(cleanTarget);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
   useEffect(() => {
-    const onPop = () => setLocationStr(window.location.pathname + window.location.search);
+    const onPop = () =>
+      setLocationStr(stripAppBase(window.location.pathname) + window.location.search);
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);

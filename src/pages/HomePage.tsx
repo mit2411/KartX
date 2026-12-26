@@ -29,7 +29,7 @@ import { ShimmerCardSkeleton, StaggerGrid, StaggerItem } from '../components/Mot
 import { ProductCard } from '../components/ProductCard.tsx';
 import { QuickViewModal } from '../components/QuickViewModal.tsx';
 import { useApp } from '../lib/context.tsx';
-import { formatMoney } from '../lib/format.ts';
+import { formatMoney, resolveAssetUrl } from '../lib/format.ts';
 import type { Product } from '../types.ts';
 
 interface HeroSlide {
@@ -355,7 +355,7 @@ export function HomePage() {
                 className="absolute inset-0"
               >
                 <img
-                  src={currentSlide.image}
+                  src={resolveAssetUrl(currentSlide.image)}
                   alt={currentSlide.title}
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover"
@@ -486,7 +486,7 @@ export function HomePage() {
                 >
                   <div className="relative w-14 h-14 sm:w-16 sm:h-16 rounded-xl overflow-hidden bg-white dark:bg-slate-800 shadow-xs">
                     <img
-                      src={cat.image}
+                      src={resolveAssetUrl(cat.image)}
                       alt={cat.name}
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-300"

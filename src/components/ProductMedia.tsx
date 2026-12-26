@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Package } from 'lucide-react';
+import { resolveAssetUrl } from '../lib/format.ts';
 
 interface ProductMediaProps {
   imageUrl: string;
@@ -93,7 +94,7 @@ export function ProductMedia({ imageUrl, alt, className = '' }: ProductMediaProp
 
   return (
     <img
-      src={imageUrl}
+      src={resolveAssetUrl(imageUrl)}
       alt={alt}
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
