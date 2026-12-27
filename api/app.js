@@ -137,7 +137,10 @@ async function getCartResponse(sb, userUid) {
     sbFetch(sb, 'products?select=id,name,price,original_price,image_url,stock,category,rating&limit=500'),
   ]);
   const prodMap = buildProductMap(prodRes.ok ? prodRes.data : []);
-  const rows = cartRes.ok && Array.isArray(cartRes.data) ? cartRes.data : [];
+  if (!cartRes.ok) {
+    return { synced: false, error: cartRes.error || 'Could not load cart from database.' };
+  }
+  const rows = Array.isArray(cartRes.data) ? cartRes.data : [];
   const items = rows.map((row, idx) => {
     const prod = prodMap.get(Number(row.product_id));
     return {
@@ -154,7 +157,7 @@ async function getCartResponse(sb, userUid) {
   });
   const totalAmount = items.reduce((s, i) => s + i.price * i.quantity, 0);
   const totalCount = items.reduce((s, i) => s + i.quantity, 0);
-  return { items, totalAmount, totalCount };
+  return { synced: true, items, totalAmount, totalCount };
 }
 
 async function getWishlistResponse(sb, userUid) {
@@ -162,8 +165,11 @@ async function getWishlistResponse(sb, userUid) {
     sbFetch(sb, `wishlist?user_uid=eq.${encodeURIComponent(userUid)}&order=created_at.desc&limit=200`),
     sbFetch(sb, 'products?select=id,name,price,original_price,image_url,stock,category,rating&limit=500'),
   ]);
+  if (!wishRes.ok) {
+    return { synced: false, error: wishRes.error || 'Could not load wishlist from database.' };
+  }
   const prodMap = buildProductMap(prodRes.ok ? prodRes.data : []);
-  const rows = wishRes.ok && Array.isArray(wishRes.data) ? wishRes.data : [];
+  const rows = Array.isArray(wishRes.data) ? wishRes.data : [];
   const items = rows.map((w, idx) => {
     const prod = prodMap.get(Number(w.product_id));
     return {
@@ -180,7 +186,7 @@ async function getWishlistResponse(sb, userUid) {
       rating: Number(prod?.rating ?? 4.5),
     };
   });
-  return { items };
+  return { synced: true, items };
 }
 
 function mapOrderRow(o, idx, uid) {
@@ -525,25 +531,26 @@ export default async function handler(req, res) {
   // GET /api/cart
   if (route === 'cart' && method === 'GET') {
     if (!sb) {
-      sendJson(res, 200, { items: [], totalAmount: 0, totalCount: 0 });
+      sendJson(res, 200, { synced: false });
       return;
     }
     sendJson(res, 200, await getCartResponse(sb, user.uid));
     return;
   }
 
-  // PUT / DELETE /api/cart/:productId
+  // PUT / POST / DELETE /api/cart/:productId
   const cartItemMatch = route.match(/^cart\/([^/]+)$/);
   if (cartItemMatch && (method === 'PUT' || method === 'POST' || method === 'DELETE')) {
     const productId = String(decodeURIComponent(cartItemMatch[1])).trim();
     if (!sb) {
-      sendJson(res, 200, { items: [], totalAmount: 0, totalCount: 0 });
+      sendJson(res, 200, { synced: false });
       return;
     }
     const body = method === 'DELETE' ? {} : await parseBody(req);
     const qty = method === 'DELETE' ? 0 : Math.max(0, Math.min(50, Math.floor(Number(body?.quantity) || 0)));
+    let writeRes;
     if (qty <= 0) {
-      await sbFetch(sb, `cart?user_uid=eq.${encUid}&product_id=eq.${encodeURIComponent(productId)}`, {
+      writeRes = await sbFetch(sb, `cart?user_uid=eq.${encUid}&product_id=eq.${encodeURIComponent(productId)}`, {
         method: 'DELETE',
       });
     } else {
@@ -552,12 +559,12 @@ export default async function handler(req, res) {
         `cart?user_uid=eq.${encUid}&product_id=eq.${encodeURIComponent(productId)}&limit=1`,
       );
       if (existing.ok && existing.data?.[0]) {
-        await sbFetch(sb, `cart?user_uid=eq.${encUid}&product_id=eq.${encodeURIComponent(productId)}`, {
+        writeRes = await sbFetch(sb, `cart?user_uid=eq.${encUid}&product_id=eq.${encodeURIComponent(productId)}`, {
           method: 'PATCH',
           body: JSON.stringify({ quantity: qty, updated_at: new Date().toISOString() }),
         });
       } else {
-        await sbFetch(sb, 'cart', {
+        writeRes = await sbFetch(sb, 'cart', {
           method: 'POST',
           body: JSON.stringify({
             user_uid: user.uid,
@@ -566,12 +573,18 @@ export default async function handler(req, res) {
           }),
         });
       }
-      logActivity(
-        sb,
-        'cart_add',
-        `${user.displayName || user.email || 'Customer'} updated cart: Product #${productId} (qty ${qty})`,
-        productId,
-      );
+      if (writeRes.ok) {
+        logActivity(
+          sb,
+          'cart_add',
+          `${user.displayName || user.email || 'Customer'} updated cart: Product #${productId} (qty ${qty})`,
+          productId,
+        );
+      }
+    }
+    if (!writeRes?.ok) {
+      sendJson(res, 200, { synced: false, error: writeRes?.error || 'Database cart sync skipped.' });
+      return;
     }
     sendJson(res, 200, await getCartResponse(sb, user.uid));
     return;
@@ -580,7 +593,7 @@ export default async function handler(req, res) {
   // GET /api/wishlist
   if (route === 'wishlist' && method === 'GET') {
     if (!sb) {
-      sendJson(res, 200, { items: [] });
+      sendJson(res, 200, { synced: false });
       return;
     }
     sendJson(res, 200, await getWishlistResponse(sb, user.uid));
@@ -592,27 +605,34 @@ export default async function handler(req, res) {
     const body = await parseBody(req);
     const productId = body?.productId;
     if (!productId || !sb) {
-      sendJson(res, 200, { items: [] });
+      sendJson(res, 200, { synced: false });
       return;
     }
     const encPid = encodeURIComponent(String(productId));
     const existing = await sbFetch(sb, `wishlist?user_uid=eq.${encUid}&product_id=eq.${encPid}&limit=1`);
+    let writeRes;
     if (existing.ok && existing.data?.[0]) {
-      await sbFetch(sb, `wishlist?user_uid=eq.${encUid}&product_id=eq.${encPid}`, { method: 'DELETE' });
+      writeRes = await sbFetch(sb, `wishlist?user_uid=eq.${encUid}&product_id=eq.${encPid}`, { method: 'DELETE' });
     } else {
-      await sbFetch(sb, 'wishlist', {
+      writeRes = await sbFetch(sb, 'wishlist', {
         method: 'POST',
         body: JSON.stringify({
           user_uid: user.uid,
           product_id: Number(productId) || productId,
         }),
       });
-      logActivity(
-        sb,
-        'wishlist_toggle',
-        `${user.displayName || user.email || 'Customer'} saved Product #${productId} to wishlist`,
-        String(productId),
-      );
+      if (writeRes.ok) {
+        logActivity(
+          sb,
+          'wishlist_toggle',
+          `${user.displayName || user.email || 'Customer'} saved Product #${productId} to wishlist`,
+          String(productId),
+        );
+      }
+    }
+    if (!writeRes?.ok) {
+      sendJson(res, 200, { synced: false, error: writeRes?.error || 'Database wishlist sync skipped.' });
+      return;
     }
     sendJson(res, 200, await getWishlistResponse(sb, user.uid));
     return;

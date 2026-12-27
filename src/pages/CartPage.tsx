@@ -102,7 +102,7 @@ export function CartPage() {
         <button
           type="button"
           onClick={() => navigate('/shop')}
-          className="mt-6 px-5 py-2.5 text-sm font-semibold text-white bg-[#1E3A8A] rounded-lg cursor-pointer"
+          className="kartx-btn-accent mt-6 px-6 py-3 text-sm font-bold"
         >
           Explore Store
         </button>
@@ -212,31 +212,31 @@ export function CartPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="inline-flex items-center border border-gray-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-900">
+                  <div className="kartx-qty-group">
                     <button
                       type="button"
                       aria-label="Decrease quantity"
                       onClick={() => updateCartQty(item.productId, item.quantity - 1)}
-                      className="p-2 hover:text-[#F97316] cursor-pointer transition-colors"
+                      className="kartx-qty-btn p-2.5"
                     >
                       <Minus className="w-3.5 h-3.5" />
                     </button>
-                    <span className="px-3.5 text-sm font-medium tabular-nums">{item.quantity}</span>
+                    <span className="px-4 text-sm font-bold tabular-nums">{item.quantity}</span>
                     <button
                       type="button"
                       aria-label="Increase quantity"
                       disabled={item.quantity >= item.stock}
                       onClick={() => updateCartQty(item.productId, item.quantity + 1)}
-                      className="p-2 hover:text-[#F97316] disabled:opacity-40 cursor-pointer transition-colors"
+                      className="kartx-qty-btn p-2.5"
                     >
                       <Plus className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                  <div className="flex items-center gap-4">
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => handleSaveForLater(item.productId, item.name)}
-                      className="inline-flex items-center gap-1.5 text-xs text-gray-500 hover:text-[#1E3A8A] dark:hover:text-[#0EA5E9] whitespace-nowrap cursor-pointer"
+                      className="kartx-btn-secondary px-3 py-1.5 text-xs whitespace-nowrap"
                     >
                       <Bookmark className="w-3.5 h-3.5" />
                       <span>Save for Later</span>
@@ -244,7 +244,7 @@ export function CartPage() {
                     <button
                       type="button"
                       onClick={() => removeCartItem(item.productId)}
-                      className="inline-flex items-center gap-1.5 text-xs text-gray-500 hover:text-red-600 whitespace-nowrap cursor-pointer"
+                      className="kartx-btn-danger px-3 py-1.5 text-xs whitespace-nowrap"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       <span>Remove</span>
@@ -311,7 +311,7 @@ export function CartPage() {
                   type="button"
                   disabled={applying}
                   onClick={() => applyCouponByCode(couponRec.best!.code)}
-                  className="px-2.5 py-1.5 rounded-md text-[11px] font-bold bg-[#F97316] text-white hover:bg-orange-600 shrink-0 cursor-pointer disabled:opacity-60"
+                  className="kartx-btn-accent px-3 py-1.5 text-[11px] font-bold shrink-0"
                 >
                   Apply
                 </button>
@@ -332,7 +332,7 @@ export function CartPage() {
             <button
               type="button"
               onClick={() => navigate('/coupons')}
-              className="text-xs font-semibold text-[#1E3A8A] dark:text-[#0EA5E9] hover:underline cursor-pointer"
+              className="kartx-btn-secondary w-full py-2 px-3 text-xs font-semibold text-[#1E3A8A] dark:text-[#0EA5E9]"
             >
               Browse available coupons
             </button>

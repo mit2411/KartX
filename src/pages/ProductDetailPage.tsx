@@ -692,12 +692,12 @@ export function ProductDetailPage({ productId }: { productId: number }) {
               <div className="pt-4 border-t border-[#E5E7EB] dark:border-[#334155] space-y-4">
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-semibold">Quantity</span>
-                  <div className="inline-flex items-center border border-[#E5E7EB] dark:border-[#334155] rounded-[10px] bg-[#F9FAFB] dark:bg-[#0F172A]">
+                  <div className="kartx-qty-group">
                     <button
                       type="button"
                       aria-label="Decrease quantity"
                       onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                      className="p-2.5 hover:text-[#F97316] cursor-pointer transition-colors"
+                      className="kartx-qty-btn p-2.5"
                     >
                       <Minus className="w-4 h-4" />
                     </button>
@@ -706,7 +706,7 @@ export function ProductDetailPage({ productId }: { productId: number }) {
                       type="button"
                       aria-label="Increase quantity"
                       onClick={() => setQuantity((q) => Math.min(product.stock, q + 1))}
-                      className="p-2.5 hover:text-[#F97316] cursor-pointer transition-colors"
+                      className="kartx-qty-btn p-2.5"
                     >
                       <Plus className="w-4 h-4" />
                     </button>
@@ -723,7 +723,7 @@ export function ProductDetailPage({ productId }: { productId: number }) {
                         window.setTimeout(() => setAddedFlash(false), 1200);
                       }
                     }}
-                    className="kartx-btn-primary w-full py-3.5 px-4 text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                    className={`${addedFlash ? 'kartx-btn-success' : 'kartx-btn-primary'} w-full py-3.5 px-4 text-sm font-bold`}
                   >
                     {addedFlash ? <Check className="w-4 h-4" /> : <ShoppingCart className="w-4 h-4" />}
                     <span>{addedFlash ? 'Added to Bag!' : 'Add to Bag'}</span>

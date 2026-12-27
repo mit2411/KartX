@@ -223,7 +223,7 @@ export function ProductCard({
                   e.stopPropagation();
                   handleAdd();
                 }}
-                className="kartx-btn-accent inline-flex items-center gap-1.5 px-5 py-2.5 text-xs font-bold whitespace-nowrap cursor-pointer"
+                className={`${added ? 'kartx-btn-success' : 'kartx-btn-accent'} inline-flex items-center gap-1.5 px-5 py-2.5 text-xs font-bold whitespace-nowrap cursor-pointer`}
               >
                 {added ? <Check className="w-3.5 h-3.5" /> : <ShoppingCart className="w-3.5 h-3.5" />}
                 <span>{outOfStock ? 'Out of Stock' : added ? 'Added!' : busy ? 'Adding…' : 'Add to Cart'}</span>
@@ -324,7 +324,11 @@ export function ProductCard({
               type="button"
               disabled={busy}
               onClick={handleAdd}
-              className="w-full py-2 px-3 rounded-[10px] bg-slate-900/88 hover:bg-[#F97316] backdrop-blur-md text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shadow-lg"
+              className={`w-full py-2 px-3 rounded-[10px] backdrop-blur-md text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-lg ${
+                added
+                  ? 'bg-emerald-600'
+                  : 'bg-slate-900/90 hover:bg-[#F97316]'
+              }`}
             >
               {added ? <Check className="w-3.5 h-3.5" /> : <ShoppingCart className="w-3.5 h-3.5" />}
               <span>{added ? 'Added!' : busy ? 'Adding…' : 'Quick Add'}</span>
@@ -405,7 +409,7 @@ export function ProductCard({
               e.stopPropagation();
               handleAdd();
             }}
-            className="kartx-btn-primary w-full min-h-9 py-2.5 px-3 inline-flex items-center justify-center gap-1.5 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+            className={`${added ? 'kartx-btn-success' : 'kartx-btn-primary'} w-full min-h-10 py-2.5 px-3 inline-flex items-center justify-center gap-1.5 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer`}
           >
             {added ? <Check className="w-3.5 h-3.5 shrink-0" /> : <ShoppingCart className="w-3.5 h-3.5 shrink-0" />}
             <span>{outOfStock ? 'Out of Stock' : added ? 'Added!' : busy ? 'Adding…' : 'Add to Cart'}</span>

@@ -516,8 +516,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const res = await authFetch('/api/cart');
       if (res.ok && (force || reqVersion === cartVersionRef.current)) {
         const data = await res.json();
-        const serverItems: CartItem[] = data.items ?? [];
-        if (force || serverItems.length > 0 || cartItemsRef.current.length === 0) {
+        if (data?.synced === false || !Array.isArray(data?.items)) return;
+        const serverItems: CartItem[] = data.items;
+        if (serverItems.length > 0 || cartItemsRef.current.length === 0) {
           applyCartState(serverItems, data.totalAmount, data.totalCount);
         }
       }
@@ -541,7 +542,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const res = await authFetch('/api/wishlist');
       if (res.ok) {
         const data = await res.json();
-        const serverItems: WishlistItem[] = data.items ?? [];
+        if (data?.synced === false || !Array.isArray(data?.items)) return;
+        const serverItems: WishlistItem[] = data.items;
         if (serverItems.length > 0 || wishlistRef.current.length === 0) {
           wishlistRef.current = serverItems;
           setWishlist(serverItems);
@@ -741,8 +743,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
             });
             const data = await res.json();
             if (reqVersion !== cartVersionRef.current) return;
-            if (res.ok && Array.isArray(data.items)) {
-              applyCartState(data.items, data.totalAmount, data.totalCount);
+            if (res.ok && data?.synced !== false && Array.isArray(data?.items)) {
+              const serverHasItem = data.items.some(
+                (item: CartItem) => Number(item.productId) === Number(product.id),
+              );
+              const validPrices = data.items.every(
+                (item: CartItem) => typeof item.price === 'number' && item.price > 0,
+              );
+              if (
+                serverHasItem &&
+                validPrices &&
+                data.items.length >= cartItemsRef.current.length
+              ) {
+                applyCartState(data.items, data.totalAmount, data.totalCount);
+              }
             } else if (res.status === 409) {
               showToast(data.error ?? 'Insufficient stock.', 'error');
               void refreshCart();
@@ -784,8 +798,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
             });
             const data = await res.json();
             if (reqVersion !== cartVersionRef.current) return;
-            if (res.ok && Array.isArray(data.items)) {
-              applyCartState(data.items, data.totalAmount, data.totalCount);
+            if (res.ok && data?.synced !== false && Array.isArray(data?.items)) {
+              const serverStillConsistent =
+                clamped <= 0 ||
+                data.items.some((item: CartItem) => Number(item.productId) === Number(productId));
+              const validPrices = data.items.every(
+                (item: CartItem) => typeof item.price === 'number' && item.price > 0,
+              );
+              if (serverStillConsistent && validPrices) {
+                applyCartState(data.items, data.totalAmount, data.totalCount);
+              }
             }
           } catch {
             // Keep optimistic update
@@ -809,8 +831,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
             const res = await authFetch(`/api/cart/${productId}`, { method: 'DELETE' });
             const data = await res.json();
             if (reqVersion !== cartVersionRef.current) return;
-            if (res.ok && Array.isArray(data.items)) {
-              applyCartState(data.items, data.totalAmount, data.totalCount);
+            if (res.ok && data?.synced !== false && Array.isArray(data?.items)) {
+              const validPrices = data.items.every(
+                (item: CartItem) => typeof item.price === 'number' && item.price > 0,
+              );
+              if (validPrices) {
+                applyCartState(data.items, data.totalAmount, data.totalCount);
+              }
             }
           } catch {
             // Keep optimistic update
@@ -863,10 +890,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
               body: JSON.stringify({ productId }),
             });
             const data = await res.json();
-            if (res.ok && Array.isArray(data.items)) {
-              wishlistRef.current = data.items;
-              setWishlist(data.items);
-              writeLocalWishlist(data.items);
+            if (res.ok && data?.synced !== false && Array.isArray(data?.items)) {
+              const serverConsistent =
+                exists ||
+                data.items.some((item: WishlistItem) => Number(item.productId) === Number(productId));
+              if (serverConsistent) {
+                wishlistRef.current = data.items;
+                setWishlist(data.items);
+                writeLocalWishlist(data.items);
+              }
             }
           } catch {
             // Keep optimistic wishlist intact
