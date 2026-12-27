@@ -34,10 +34,17 @@ jobs:
       - name: Build for GitHub Pages
         env:
           GITHUB_PAGES: 'true'
-          VITE_BASE_PATH: '/${{ github.event.repository.name }}/'
         run: |
+          if [ -f CNAME ] && [ -s CNAME ]; then
+            export VITE_BASE_PATH='/'
+            echo "Custom domain detected in CNAME ($(cat CNAME | tr -d '[:space:]')) — building with base '/'"
+          else
+            export VITE_BASE_PATH="/${{ github.event.repository.name }}/"
+            echo "No CNAME found — building with base '$VITE_BASE_PATH'"
+          fi
           npm run build
           cp dist/index.html dist/404.html
+          if [ -f CNAME ]; then cp CNAME dist/CNAME; fi
           touch dist/.nojekyll
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
